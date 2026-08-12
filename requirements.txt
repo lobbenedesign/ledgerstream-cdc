@@ -1,0 +1,11 @@
+duckdb>=0.9.2
+pandas>=2.0.0
+pyarrow>=14.0.0
+streamlit>=1.30.0
+altair>=5.0.0
+rich>=13.7.0
+
+# NOT installed by default — only needed if you wire up the real PostgreSQL
+# CDC connector documented in src/tide_engine/real_cdc.py::PostgresCDCConnector
+# (currently a stub, not used by the dashboard):
+#   psycopg2-binary>=2.9.9

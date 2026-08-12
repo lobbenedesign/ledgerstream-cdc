@@ -1,0 +1,35 @@
+version: '3.8'
+
+services:
+  ledgerstream-cdc:
+    build: .
+    container_name: ledgerstream_cdc_control_tower
+    ports:
+      - "8501:8501"
+    environment:
+      - ENVIRONMENT=production
+      - DB_TYPE=SQLITE_EMBEDDED
+      - KAFKA_BOOTSTRAP_SERVERS=localhost:9092
+    volumes:
+      - ./data:/app/data
+    restart: always
+
+  # Optional Redpanda / Kafka Broker container for multi-region streaming
+  redpanda-kafka:
+    image: docker.redpanda.com/redpandadata/redpanda:latest
+    container_name: ledgerstream_kafka_broker
+    command:
+      - redpanda
+      - start
+      - --smp
+      - "1"
+      - --memory
+      - 1G
+      - --reserve-memory
+      - 0M
+      - --overprovisioned
+      - --node-id
+      - "0"
+      - --check=false
+    ports:
+      - "9092:9092"

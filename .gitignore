@@ -1,0 +1,61 @@
+# Python Virtual Environment
+venv/
+ENV/
+env/
+.venv/
+
+# Environment Variables & Secrets
+.env
+.env.local
+.env.production
+*.pem
+*.key
+*.cert
+
+# Operational Data & Parquet Storage (SENSITIVE DATA)
+data/
+data/*
+!data/.gitkeep
+*.db
+*.sqlite
+*.sqlite3
+*.parquet
+
+# Apache Iceberg Metadata & Local Snapshots
+.snapshots/
+catalog_metadata.json
+
+# Byte-compiled / Optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Test artifacts
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Runtime logs
+*.log
+
+# OS / System Junk Files
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+
+# IDE / Editor Files
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Personal notes, architecture-research and interview-prep Markdown files
+# (DO NOT PUBLISH ON GITHUB). Only README.md is meant to ship publicly —
+# every other *.md in this repo is local documentation/scratch material.
+*.md
+!README.md
+

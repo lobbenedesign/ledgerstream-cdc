@@ -1,0 +1,37 @@
+{
+  "db_type": "SQLITE_EMBEDDED",
+  "postgres": {
+    "host": "localhost",
+    "port": 5432,
+    "database": "operational_db",
+    "user": "ledgerstream_admin",
+    "password": "change_me_in_prod",
+    "replication_slot": "ledgerstream_cdc_slot",
+    "publication": "ledgerstream_pub"
+  },
+  "mysql": {
+    "host": "localhost",
+    "port": 3306,
+    "database": "operational_db",
+    "user": "ledgerstream_admin",
+    "password": "change_me_in_prod",
+    "server_id": 100
+  },
+  "kafka": {
+    "use_external_broker": false,
+    "bootstrap_servers": "localhost:9092",
+    "security_protocol": "PLAINTEXT",
+    "topic_raw": "ledgerstream.cdc.operational_db",
+    "topic_dlq": "ledgerstream.dlq.poisoned_messages"
+  },
+  "iceberg": {
+    "storage_mode": "LOCAL_PARQUET",
+    "s3_endpoint": "http://localhost:9000",
+    "s3_bucket": "ledgerstream-iceberg-lakehouse"
+  },
+  "alerts": {
+    "slack_webhook_url": "",
+    "email_alerts_enabled": false,
+    "alert_on_dlq": true
+  }
+}
