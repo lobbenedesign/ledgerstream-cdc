@@ -6,6 +6,10 @@
 
 Questo documento spiega, in modo onesto e senza enfasi commerciale, cosa è realmente questo software, cosa fa per davvero e cosa invece è illustrativo/simulato, come si installa, come si configura e cosa ci si può fare. Non è un prodotto commerciale né un servizio gestito: è un progetto software completo, gratuito, pensato per essere letto, eseguito, modificato e usato come base di studio o come dimostrazione tecnica.
 
+Tutti gli screenshot in questo README sono catture reali dell'applicazione in esecuzione (non immagini generate o mockup) — vedi sezione 8 per il contesto di ciascuna.
+
+![Executive Summary](docs/screenshots/01_executive_summary.png)
+
 ---
 
 ## Indice
@@ -169,6 +173,9 @@ CHANGE DATA CAPTURE/
 │   ├── test_postgres_cdc_connector.py # Decoder pgoutput: messaggi costruiti a mano per spec
 │   └── test_rest_gateway.py         # Gateway FastAPI via TestClient (skip se fastapi non installato)
 │
+├── docs/screenshots/                # Screenshot reali della dashboard usati in questo README
+├── scripts/capture_screenshots.py   # Script Playwright usato per generarli (non fa parte dell'app)
+│
 └── data/                            # Storage su disco (creato automaticamente, ignorato da git)
     ├── operational_db.sqlite        # Database operativo + log CDC
     ├── bronze/                      # File Parquet grezzi, uno o più per batch
@@ -285,31 +292,47 @@ A quel punto `POST http://localhost:8600/api/v1/cdc/events` (vedi il comando `cu
 All'avvio la dashboard mostra una barra laterale con selezione tema (dark/light), navigazione tra le sezioni e tre pannelli di azione (Simulazione guidata, Background Monitor, Transazione SQL manuale). Le sezioni principali sono:
 
 ### 8.1 Guida rapida — Executive Summary
-La prima schermata non è solo teoria: mostra un diagramma architetturale reso graficamente (SVG, non ASCII-art) del flusso DB → CDC Engine → Event Broker → Medallion → Iceberg Catalog → Control Tower, quattro metriche headline calcolate sullo stato reale del processo in esecuzione (movimenti catturati, integrità dati, stato pipeline, snapshot Iceberg), e sotto la spiegazione sintetica di cosa fa ogni sezione.
+La prima schermata non è solo teoria: mostra un diagramma architetturale reso graficamente (SVG, non ASCII-art) del flusso DB → CDC Engine → Event Broker → Medallion → Iceberg Catalog → Control Tower, quattro metriche headline calcolate sullo stato reale del processo in esecuzione (movimenti catturati, integrità dati, stato pipeline, snapshot Iceberg), e sotto la spiegazione sintetica di cosa fa ogni sezione. Screenshot in cima a questo README.
 
 ### 8.2 Control Tower
 Vista principale: contatori in tempo reale (eventi catturati, offset processato, messaggi in DLQ, bot isolati), **percentili di latenza di ingestion p50/p95/p99** (non solo una media, che nasconderebbe i picchi di coda), grafico di throughput, stato del motore, e il **Data Reconciliation & Parity Verifier**: confronta riga per riga (conteggio + somma degli importi) il database operativo con la tabella Silver, per verificare che non ci sia stata perdita di dati durante l'elaborazione. Se viene rilevata una discrepanza, il pulsante "Auto-Riconcilia Data Drift" ricostruisce Silver e Gold direttamente dallo stato attuale del database operativo. In fondo, i KPI di business calcolati dal layer Gold (importi e distribuzione movimenti per stato).
 
+![Control Tower](docs/screenshots/02_control_tower.png)
+
 ### 8.3 Real CDC Stream (WAL)
 Elenco filtrabile e paginato degli eventi catturati, con vista `before`/`after` in stile Debezium per ogni transazione, filtro per operazione (INSERT/UPDATE/DELETE), per tabella e per ricerca testuale su Entry ID / Transaction ID.
+
+![Real CDC Stream](docs/screenshots/03_real_cdc_stream.png)
 
 ### 8.4 DB Studio & SQL Console
 Esploratore delle tabelle (`ledger_entries`, `_ledgerstream_cdc_log`) ed editor SQL libero con alcuni "Quick Snippet" precompilati (SELECT/INSERT/UPDATE/DELETE). Le query potenzialmente distruttive (`DROP`, `DELETE`, `TRUNCATE`, `ALTER`) richiedono una spunta di conferma esplicita prima di poter essere eseguite. Ogni comando DML eseguito da qui genera immediatamente un evento CDC reale, visibile subito dopo nella sezione Real CDC Stream.
 
+![DB Studio & SQL Console](docs/screenshots/04_db_studio.png)
+
 ### 8.5 Medallion Layers
 Ispezione dei tre livelli: Bronze (log grezzo, uno o più file Parquet non ancora compattati), Silver (tabella deduplicata) e Gold (aggregati). Include un pulsante per ricalcolare Silver/Gold dal Bronze corrente e uno per compattare i molti piccoli file Bronze in un unico file (con verifica del conteggio righe prima di cancellare gli originali, per evitare perdite silenziose).
+
+![Medallion Layers](docs/screenshots/05_medallion.png)
 
 ### 8.6 Iceberg & Time Travel
 Storico di tutti gli snapshot committati, con possibilità di selezionare due snapshot (A e B) e vederne il diff: righe aggiunte, righe rimosse, variazione di importo netto. Include anche una sezione di "Schema Evolution" che permette di aggiungere una nuova colonna ai metadati del catalogo (solo a livello di metadati, non riscrive i file Parquet esistenti).
 
+![Iceberg & Time Travel](docs/screenshots/06_iceberg_time_travel.png)
+
 ### 8.7 Smart DLQ & Auto-Healing
 Permette di iniettare un evento volutamente corrotto (per testare la validazione), vedere come viene isolato in DLQ con il relativo codice di errore, e poi eseguire l'"Auto-Healing Replay": applica regole di riparazione automatica (es. importo negativo → valore assoluto, entry_id mancante → generato, stato non valido → `PENDING`), ri-valida ogni messaggio con lo stesso controllo usato per gli eventi normali, e solo se la riparazione è sufficiente lo re-inserisce nel flusso principale.
+
+![Smart DLQ & Auto-Healing](docs/screenshots/07_smart_dlq.png)
 
 ### 8.8 Audit & Compliance
 A differenza delle altre sezioni "enterprise", qui non c'è nulla di simulato: ogni volta che viene committato uno snapshot Iceberg, la vista calcola davvero il digest SHA-256 dei byte del file Parquet fisico e lo appende a un registro JSONL persistito su disco (`data/audit/chain_of_custody.jsonl`), che sopravvive al riavvio della dashboard. Include anche un tool di test che calcola e verifica realmente una firma HMAC-SHA256 su un payload a scelta, anch'esso loggato nel registro.
 
+![Audit & Compliance](docs/screenshots/08_audit_compliance.png)
+
 ### 8.9 Configuration Studio
 Catalogo di 12 categorie di connettori (Database, Kafka, REST API, SaaS, Sherlock AI, Legacy Banking, SAP/Snowflake, Singer/Airbyte, Airflow, OpenMetadata, Slack, Security). Ogni categoria è etichettata **LIVE** o **SIMULATO** — vedi la tabella completa nella sezione 2 per sapere esattamente cosa succede dietro le quinte di ciascun pulsante. Nella categoria "Database (CDC)" è presente anche un pannello **"Reset ambiente demo"**: cancella in modo permanente tutto lo stato locale (database operativo, Bronze/Silver/Gold, DLQ, catalogo Iceberg, registro di audit) per permettere di ripartire da zero prima di una nuova demo, senza dover chiudere l'app e cancellare manualmente la cartella `data/`.
+
+![Configuration Studio](docs/screenshots/09_configuration_studio.png)
 
 ---
 
