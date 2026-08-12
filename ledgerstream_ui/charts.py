@@ -8,7 +8,7 @@ from .theme import Tokens
 
 def _status_color_scale(t: Tokens) -> alt.Scale:
     return alt.Scale(
-        domain=["PENDING", "PROCESSING", "COMPLETED", "SHIPPED", "CANCELLED"],
+        domain=["PENDING", "PROCESSING", "SETTLED", "REVERSED", "FLAGGED"],
         range=[t.warning, t.info, t.success, t.brand, t.danger],
     )
 
@@ -25,19 +25,19 @@ def _base_config(chart: alt.Chart, t: Tokens) -> alt.Chart:
     )
 
 
-def revenue_by_status_chart(df: pd.DataFrame, t: Tokens) -> alt.Chart:
+def amount_by_status_chart(df: pd.DataFrame, t: Tokens) -> alt.Chart:
     chart = (
         alt.Chart(df)
         .mark_bar(cornerRadiusEnd=4, height=22)
         .encode(
-            x=alt.X("total_revenue:Q", title="Ricavo totale (€)"),
+            x=alt.X("total_amount:Q", title="Importo totale"),
             y=alt.Y("status:N", title=None, sort="-x"),
             color=alt.Color("status:N", scale=_status_color_scale(t), legend=None),
             tooltip=[
                 alt.Tooltip("status:N", title="Stato"),
-                alt.Tooltip("total_orders:Q", title="Ordini"),
-                alt.Tooltip("total_revenue:Q", title="Ricavo (€)", format=",.2f"),
-                alt.Tooltip("avg_order_value:Q", title="Valore medio (€)", format=",.2f"),
+                alt.Tooltip("total_entries:Q", title="Movimenti"),
+                alt.Tooltip("total_amount:Q", title="Importo", format=",.2f"),
+                alt.Tooltip("avg_entry_amount:Q", title="Importo medio", format=",.2f"),
             ],
         )
         .properties(height=32 * max(len(df), 1))
@@ -50,11 +50,11 @@ def status_donut_chart(df: pd.DataFrame, t: Tokens) -> alt.Chart:
         alt.Chart(df)
         .mark_arc(innerRadius=55, outerRadius=90)
         .encode(
-            theta=alt.Theta("total_orders:Q"),
+            theta=alt.Theta("total_entries:Q"),
             color=alt.Color("status:N", scale=_status_color_scale(t), legend=alt.Legend(title=None, orient="bottom")),
             tooltip=[
                 alt.Tooltip("status:N", title="Stato"),
-                alt.Tooltip("total_orders:Q", title="Ordini"),
+                alt.Tooltip("total_entries:Q", title="Movimenti"),
             ],
         )
         .properties(height=220)
@@ -81,6 +81,30 @@ def throughput_area_chart(df: pd.DataFrame, t: Tokens) -> alt.Chart:
             tooltip=[alt.Tooltip("bucket:T", title="Orario"), alt.Tooltip("events:Q", title="Eventi")],
         )
         .properties(height=180)
+    )
+    return _base_config(chart, t)
+
+
+def latency_percentiles_chart(df: pd.DataFrame, t: Tokens) -> alt.Chart:
+    """df must have columns: percentile (p50/p95/p99) and latency_ms."""
+    order = ["p50", "p95", "p99"]
+    chart = (
+        alt.Chart(df)
+        .mark_bar(cornerRadiusEnd=4)
+        .encode(
+            x=alt.X("percentile:N", title=None, sort=order),
+            y=alt.Y("latency_ms:Q", title="Latenza ingestion (ms)"),
+            color=alt.Color(
+                "percentile:N",
+                scale=alt.Scale(domain=order, range=[t.success, t.warning, t.danger]),
+                legend=None,
+            ),
+            tooltip=[
+                alt.Tooltip("percentile:N", title="Percentile"),
+                alt.Tooltip("latency_ms:Q", title="Latenza (ms)", format=",.1f"),
+            ],
+        )
+        .properties(height=160)
     )
     return _base_config(chart, t)
 

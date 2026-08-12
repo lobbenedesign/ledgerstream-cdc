@@ -12,7 +12,7 @@ def _write_n_bronze_batches(isolated_dirs, tmp_path, n):
     medallion = MedallionProcessor()
 
     for i in range(n):
-        cdc.execute_transaction("INSERT", f"ORD_{i}", customer_id="CUST_A", amount=10.0 + i, status="PENDING")
+        cdc.execute_transaction("INSERT", f"LDG_{i}", account_id="ACC_A", amount=10.0 + i, status="PENDING")
         events = cdc.capture_new_cdc_events()
         broker.publish_events(TOPIC_CDC_RAW, events)
         consumed = broker.consume_events(TOPIC_CDC_RAW)
@@ -66,7 +66,7 @@ class TestBronzeCompaction:
         after_keys = set(
             con.execute(f"SELECT key FROM read_parquet('{isolated_dirs['bronze']}/*.parquet')").fetchdf()["key"]
         )
-        assert before_keys == after_keys == {"ORD_0", "ORD_1", "ORD_2", "ORD_3"}
+        assert before_keys == after_keys == {"LDG_0", "LDG_1", "LDG_2", "LDG_3"}
 
     def test_silver_layer_still_correct_after_compaction(self, isolated_dirs, tmp_path):
         medallion = _write_n_bronze_batches(isolated_dirs, tmp_path, n=3)

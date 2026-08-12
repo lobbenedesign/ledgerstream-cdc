@@ -20,9 +20,9 @@ def test_full_pipeline_end_to_end(isolated_dirs, tmp_path):
     medallion = MedallionProcessor()
     iceberg = IcebergTableManager()
 
-    cdc.execute_transaction("INSERT", "ORD_1", customer_id="CUST_A", amount=250.50, status="COMPLETED")
-    cdc.execute_transaction("INSERT", "ORD_2", customer_id="CUST_B", amount=1200.00, status="PENDING")
-    cdc.execute_transaction("UPDATE", "ORD_2", customer_id="CUST_B", amount=1200.00, status="SHIPPED")
+    cdc.execute_transaction("INSERT", "LDG_1", account_id="ACC_A", amount=250.50, status="SETTLED")
+    cdc.execute_transaction("INSERT", "LDG_2", account_id="ACC_B", amount=1200.00, status="PENDING")
+    cdc.execute_transaction("UPDATE", "LDG_2", account_id="ACC_B", amount=1200.00, status="REVERSED")
 
     events = cdc.capture_new_cdc_events()
     assert len(events) == 3
@@ -42,14 +42,14 @@ def test_full_pipeline_end_to_end(isolated_dirs, tmp_path):
 
     silver_res = medallion.process_silver_layer()
     assert silver_res["status"] == "SUCCESS"
-    assert silver_res["rows_processed"] == 2  # ORD_1 and ORD_2 deduplicated to latest state
+    assert silver_res["rows_processed"] == 2  # LDG_1 and LDG_2 deduplicated to latest state
 
     gold_res = medallion.process_gold_layer()
     statuses = {row["status"]: row for row in gold_res["metrics"]}
-    assert statuses["COMPLETED"]["total_orders"] == 1
-    assert statuses["COMPLETED"]["total_revenue"] == 250.50
-    assert statuses["SHIPPED"]["total_orders"] == 1
-    assert statuses["SHIPPED"]["total_revenue"] == 1200.00
+    assert statuses["SETTLED"]["total_entries"] == 1
+    assert statuses["SETTLED"]["total_amount"] == 250.50
+    assert statuses["REVERSED"]["total_entries"] == 1
+    assert statuses["REVERSED"]["total_amount"] == 1200.00
 
     commit_res = iceberg.commit_snapshot(silver_res["path"], silver_res["rows_processed"])
     assert commit_res["status"] == "COMMITTED"
@@ -57,7 +57,7 @@ def test_full_pipeline_end_to_end(isolated_dirs, tmp_path):
 
     snapshot_df = iceberg.get_snapshot_dataframe(commit_res["snapshot_id"])
     assert len(snapshot_df) == 2
-    assert set(snapshot_df["order_id"]) == {"ORD_1", "ORD_2"}
+    assert set(snapshot_df["entry_id"]) == {"LDG_1", "LDG_2"}
 
     recon = medallion.verify_data_reconciliation(cdc.db_path)
     assert recon["parity_match"] is True
@@ -70,8 +70,8 @@ def test_delete_removes_row_from_silver_layer(isolated_dirs, tmp_path):
     broker = EventBroker()
     medallion = MedallionProcessor()
 
-    cdc.execute_transaction("INSERT", "ORD_DEL", customer_id="CUST_X", amount=99.0, status="PENDING")
-    cdc.execute_transaction("DELETE", "ORD_DEL")
+    cdc.execute_transaction("INSERT", "LDG_DEL", account_id="ACC_X", amount=99.0, status="PENDING")
+    cdc.execute_transaction("DELETE", "LDG_DEL")
 
     events = cdc.capture_new_cdc_events()
     assert [e["op"] for e in events] == ["I", "D"]
@@ -95,8 +95,8 @@ def test_replayed_dlq_event_without_before_key_does_not_crash_bronze(isolated_di
     poisoned_event = {
         "op": "INVALID_OP",
         "ts_ms": 1234567890000,
-        "after": {"order_id": None, "amount": -999.00, "status": "UNKNOWN_ENUM"},
-        "source": {"table": "orders", "db": "operational_db", "connector": "rogue_bot_service", "txId": "tx_err_99"},
+        "after": {"entry_id": None, "amount": -999.00, "status": "UNKNOWN_ENUM"},
+        "source": {"table": "ledger_entries", "db": "operational_db", "connector": "rogue_bot_service", "txId": "tx_err_99"},
     }
     assert "before" not in poisoned_event
 

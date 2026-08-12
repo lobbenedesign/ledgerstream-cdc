@@ -4,9 +4,9 @@ from src.ledgerstream_cdc.config import TOPIC_CDC_RAW
 
 
 class TestSaasTemplates:
-    def test_every_template_has_an_order_id(self):
+    def test_every_template_has_an_entry_id(self):
         """Regression test: SaaS demo templates used only their domain-specific
-        id (payment_intent_id, deal_id, ticket_id) and no 'order_id', so
+        id (payment_intent_id, deal_id, ticket_id) and no 'entry_id', so
         publish_events always rejected them with MISSING_PRIMARY_KEY."""
         connector = ExternalAPIConnector()
         templates = connector.get_saas_connector_templates()
@@ -14,7 +14,7 @@ class TestSaasTemplates:
         assert templates  # sanity: templates actually exist
         for name, template in templates.items():
             data = template["sample_payload"]["data"]
-            assert data.get("order_id"), f"{name} template is missing order_id"
+            assert data.get("entry_id"), f"{name} template is missing entry_id"
 
     def test_every_template_passes_schema_validation_end_to_end(self, isolated_dirs):
         connector = ExternalAPIConnector()
@@ -30,18 +30,18 @@ class TestSaasTemplates:
 class TestIngestExternalApiEvent:
     def test_wraps_raw_payload_into_debezium_envelope(self):
         connector = ExternalAPIConnector()
-        raw_payload = {"event_type": "I", "object": "orders", "data": {"order_id": "X1", "amount": 10.0, "status": "PENDING"}}
+        raw_payload = {"event_type": "I", "object": "ledger_entries", "data": {"entry_id": "X1", "amount": 10.0, "status": "PENDING"}}
 
         event, ok = connector.ingest_external_api_event(raw_payload, "custom_source")
 
         assert ok is True
         assert event["op"] == "I"
-        assert event["after"]["order_id"] == "X1"
+        assert event["after"]["entry_id"] == "X1"
         assert event["source"]["connector"] == "external-api-custom_source"
 
     def test_passthrough_when_already_debezium_shaped(self):
         connector = ExternalAPIConnector()
-        already_shaped = {"op": "U", "after": {"order_id": "X2"}, "source": {}}
+        already_shaped = {"op": "U", "after": {"entry_id": "X2"}, "source": {}}
 
         event, ok = connector.ingest_external_api_event(already_shaped, "s")
 

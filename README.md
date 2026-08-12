@@ -33,7 +33,7 @@ Questo documento spiega, in modo onesto e senza enfasi commerciale, cosa è real
 
 In pratica il software:
 
-- mantiene un piccolo database operativo locale (SQLite) con una tabella `orders` (ordini);
+- mantiene un piccolo database operativo locale (SQLite) con una tabella `ledger_entries` (movimenti di ledger);
 - cattura ogni `INSERT`/`UPDATE`/`DELETE` fatto su quella tabella tramite trigger SQL, producendo eventi nel formato standard usato da Debezium (`op`, `before`, `after`, `source`);
 - instrada questi eventi verso un broker di streaming interno (in memoria), che valida lo schema di ogni evento, isola i messaggi malformati in una Dead-Letter Queue (DLQ) e prova a "auto-riparare" gli errori più comuni;
 - elabora gli eventi validati attraverso tre livelli di maturità dei dati (Bronze grezzo, Silver deduplicato, Gold aggregato per il business), scrivendo file Parquet columnar tramite DuckDB;
@@ -52,17 +52,18 @@ Per evitare fraintendimenti, ogni categoria della dashboard ("Configuration Stud
 
 | Componente | Cosa fa realmente | Limiti onesti |
 | :--- | :--- | :--- |
-| **CDC su SQLite** (`real_cdc.py`) | Trigger SQL reali su una tabella `orders` in SQLite, con modalità WAL attiva. Ogni INSERT/UPDATE/DELETE genera davvero una riga in una tabella di log (`_ledgerstream_cdc_log`), che viene poi letta e trasformata in un evento in stile Debezium. | Non è un parser del formato binario del Write-Ahead Log di SQLite/PostgreSQL: è un'emulazione del comportamento del CDC ottenuta con trigger applicativi, un approccio realistico e usato anche in produzione (trigger-based CDC), ma diverso dal logical decoding di PostgreSQL. |
-| **Connettore PostgreSQL reale** (`PostgresCDCConnector` in `real_cdc.py`) | La classe esiste, con firma e commento che documentano come si scriverebbe l'integrazione reale con `psycopg2` e la replica logica (`pg_create_logical_replication_slot`, `pgoutput`). | **Non è implementata**: il metodo `connect_and_stream_wal()` è un metodo vuoto (`pass`) con solo il codice di esempio come commento. Non è collegata alla dashboard. Per usarla davvero occorre completarla e installare `psycopg2-binary` (non incluso in `requirements.txt` di default). |
+| **CDC su SQLite** (`real_cdc.py`) | Trigger SQL reali su una tabella `ledger_entries` in SQLite, con modalità WAL attiva. Ogni INSERT/UPDATE/DELETE genera davvero una riga in una tabella di log (`_ledgerstream_cdc_log`), che viene poi letta e trasformata in un evento in stile Debezium. | Non è un parser del formato binario del Write-Ahead Log di SQLite/PostgreSQL: è un'emulazione del comportamento del CDC ottenuta con trigger applicativi, un approccio realistico e usato anche in produzione (trigger-based CDC), ma diverso dal logical decoding di PostgreSQL. |
+| **Connettore PostgreSQL reale** (`PostgresCDCConnector` in `real_cdc.py`) | Implementazione reale del decoder del protocollo `pgoutput` (Begin/Relation/Insert/Update/Delete → `before`/`after` con nomi di colonna), più `connect_and_stream_wal()` che apre davvero una `LogicalReplicationConnection` con `psycopg2` e consuma lo stream. Il decoder binario è coperto da test unitari con messaggi `pgoutput` costruiti a mano byte-per-byte (`tests/test_postgres_cdc_connector.py`), senza inventare nulla rispetto alla specifica ufficiale. | **Non è stata esercitata contro un vero server PostgreSQL** in questo ambiente di sviluppo (non ne è disponibile uno): i test unitari provano che la decodifica del formato di replica logica è corretta, non che l'intero percorso di connessione/autenticazione a un PostgreSQL reale sia stato validato end-to-end. Richiede `psycopg2-binary` (non incluso in `requirements.txt` di default) e un database sorgente con `wal_level = logical` (vedi sezione 7.1). Non è collegata di default alla dashboard, che continua a usare `RealCDCEngine` su SQLite. |
 | **Event Broker & DLQ** (`event_broker.py`) | Vera validazione di schema, vero routing in Dead-Letter Queue, vero circuit breaker che isola un connettore dopo 5 errori consecutivi, vera logica di auto-healing con ri-validazione prima del re-inserimento. I messaggi in DLQ sono persistiti su disco (`data/dlq/*.json`) e ricaricati all'avvio. | Il broker "raw" (i messaggi validi, non la DLQ) vive **solo in memoria per processo**: se riavvii la dashboard, il conteggio degli eventi pubblicati riparte da zero (i file Parquet già scritti su Bronze/Silver/Gold restano invece su disco). Non è un vero cluster Kafka con partizioni, replica o persistenza degli offset tra processi diversi. |
-| **Medallion (Bronze/Silver/Gold)** (`medallion_processor.py`) | Scrittura e lettura reali di file Parquet tramite DuckDB, deduplica reale via SQL (`ROW_NUMBER()` per `order_id`), aggregazioni reali (`COUNT`, `SUM`, `AVG`). Include anche una compattazione reale dei tanti piccoli file Bronze in un unico file, con verifica del conteggio righe prima di cancellare gli originali. | Gira su un singolo nodo con DuckDB in-process: non è un cluster Spark distribuito, anche se il linguaggio SQL e il formato Parquet sono compatibili con l'ecosistema reale (potresti aprire questi stessi file con Spark o Trino). |
+| **Medallion (Bronze/Silver/Gold)** (`medallion_processor.py`) | Scrittura e lettura reali di file Parquet tramite DuckDB, deduplica reale via SQL (`ROW_NUMBER()` per `entry_id`), aggregazioni reali (`COUNT`, `SUM`, `AVG`). Include anche una compattazione reale dei tanti piccoli file Bronze in un unico file, con verifica del conteggio righe prima di cancellare gli originali. | Gira su un singolo nodo con DuckDB in-process: non è un cluster Spark distribuito, anche se il linguaggio SQL e il formato Parquet sono compatibili con l'ecosistema reale (potresti aprire questi stessi file con Spark o Trino). |
 | **Catalogo "Iceberg"** (`iceberg_storage.py`) | Un vero file di metadata JSON con lista di snapshot, un vero meccanismo di copia fisica dei file Parquet ad ogni commit (quindi il "time travel" è autentico: legge davvero il file Parquet fisico salvato in quel momento), e una vera evoluzione di schema che aggiunge campi ai metadati. | **Non usa la libreria Apache Iceberg** (né `pyiceberg` né un vero REST catalog): è un'implementazione custom che riproduce lo stesso *modello concettuale* (snapshot, schema evolution, time travel) con un JSON e copie di file Parquet, non con il formato di specifica Iceberg (manifest list, manifest file, avro). Non è quindi apribile da Spark/Trino come una vera tabella Iceberg. |
 | **Sherlock AI (rilevazione anomalie)** (`sherlock_ai.py`) | Il modello "Isolation Forest" usa realmente `scikit-learn` se disponibile (con fallback statistico se non installato). Il modello "Z-Score" è un vero calcolo statistico. Il modello "Autoencoder" **non è una vera rete neurale**: è un proxy semplificato basato sull'errore quadratico rispetto alla media storica, presentato con terminologia da deep learning per motivi didattici. L'"Ensemble" è una media pesata reale dei tre punteggi. | Il nome "Autoencoder Deep Neural Network" nell'interfaccia è fuorviante rispetto all'implementazione reale (nessuna rete neurale, nessun training, nessun framework ML coinvolto per quel modello specifico). Tienilo presente se lo presenti come feature tecnica. |
 | **Security Shield** (`security.py`) | Rate limiting reale (finestra mobile di 1 secondo), verifica reale di firme HMAC-SHA256 a tempo costante, calcolo reale di checksum SHA-256. Il sanitizzatore anti-SQL-injection è reale ma **basato su una lista di parole chiave** (`DROP TABLE`, `UNION SELECT`, ecc.), non su un parser SQL: è un livello di difesa dimostrativo, non un sostituto delle query parametrizzate. | Non usare questo modulo come unica difesa di sicurezza in un sistema reale esposto a Internet: è pensato per mostrare il concetto (rilevazione di pattern pericolosi), non per essere una libreria di sicurezza production-grade. |
-| **Ingestione REST esterna** (`external_api.py`, tab "REST API Esterna") | La funzione `ingest_external_api_event()` converte realmente un payload esterno (es. stile Stripe/HubSpot/Zendesk) in un evento CDC valido, e il pulsante di test nella dashboard la richiama davvero. | **Non esiste un vero endpoint HTTP** in ascolto su `/api/v1/cdc/events`: Streamlit non espone rotte REST custom. Il comando `curl` mostrato in dashboard e nella guida documenta solo la *forma del payload* atteso; per renderlo davvero raggiungibile via rete occorre montare questa stessa funzione dietro un web server separato (es. FastAPI). Questo è dichiarato esplicitamente nell'interfaccia. |
+| **Ingestione REST esterna** (`external_api.py` + `rest_gateway.py`) | `rest_gateway.py` è un **processo FastAPI separato e realmente raggiungibile via rete** che espone `POST /api/v1/cdc/events`: verifica il Bearer token, applica rate limiting e sanitizzazione anti-injection reali (`security.py`), converte il payload con `ExternalAPIConnector.ingest_external_api_event()` e lo fa attraversare per davvero Bronze → Silver → Gold → Iceberg sullo stesso `data/` su disco. Testato sia con `TestClient` che con un server `uvicorn` reale interrogato via `curl` (vedi `tests/test_rest_gateway.py`). Il pulsante di test nel tab "REST API Esterna" della dashboard Streamlit invece richiama la stessa funzione di conversione **in-process, senza rete** (Streamlit non può esporre rotte HTTP custom da sola). | Il gateway FastAPI e la dashboard Streamlit sono **due processi separati** con broker/offset/circuit-breaker indipendenti: un evento ingerito dal gateway aggiorna Bronze/Silver/Gold/Iceberg su disco (visibile nella dashboard al prossimo render) ma non il contatore "Eventi Catturati" della dashboard, che riflette solo il broker in memoria di quel processo. Va avviato a parte (`uvicorn rest_gateway:app --port 8600`, richiede `fastapi`+`uvicorn`, non installati di default). |
 | **OpenMetadata / Data Governance** (`external_api.py`, tab "OpenMetadata Governance") | Costruisce un payload reale di lineage e lo "invia" nella logica applicativa. | La chiamata HTTP vera e propria è commentata nel codice (`# res = requests.post(...)`) e non viene mai eseguita: la funzione restituisce sempre un esito positivo simulato. La dashboard lo dichiara con una nota "chiamata simulata". |
 | **Legacy Banking/Mainframe, SAP HANA, Snowflake, Singer/Airbyte, Kafka esterno, Slack Alerting** | Interfacce di configurazione con campi di input, esempi di codice/SQL realistici e pulsanti "Test connessione" che rispondono sempre con un messaggio di simulazione. | Nessuna di queste sezioni si connette a un servizio esterno reale. Sono pensate per mostrare *come si configurerebbe* l'integrazione (quali parametri servono, che comandi SQL/DDL sono coinvolti), non per eseguirla. Nell'interfaccia sono etichettate **SIMULATO**. |
 | **Generatore DAG Airflow** | Genera e permette di scaricare per davvero un file `.py` con un DAG Airflow minimale che lancia `python main.py`. | Il file scaricato è un punto di partenza, non un DAG di produzione: non ha retry, alerting, sensori né dipendenze da altri task. |
+| **Audit & Compliance** (`audit_ledger.py`) | Calcola un vero digest SHA-256 dei byte fisici di ogni snapshot Parquet committato e una vera verifica di firma HMAC-SHA256, appendendo ogni risultato a un registro JSONL su disco (`data/audit/chain_of_custody.jsonl`) che sopravvive al riavvio, con lo stesso pattern di persistenza già usato per la DLQ. | Il registro certifica l'integrità dei file *presenti sul disco locale*: non è un servizio di timestamping notarile esterno né una prova legalmente vincolante, è un log di chain-of-custody applicativo. |
 
 In sintesi: **la pipeline dati (CDC → broker → DLQ → Bronze/Silver/Gold → catalogo snapshot) è reale, esegue codice vero e produce file reali su disco**; il "catalogo enterprise" nella sezione Configuration Studio è in gran parte un **mockup di interfaccia** utile per capire come si presenterebbe la configurazione di un sistema più ampio, e va presentato come tale.
 
@@ -72,7 +73,7 @@ In sintesi: **la pipeline dati (CDC → broker → DLQ → Bronze/Silver/Gold �
 
 ```
 ┌─────────────────────────┐
-│ Database Operazionale   │  SQLite in modalità WAL, tabella "orders"
+│ Database Operazionale   │  SQLite in modalità WAL, tabella "ledger_entries"
 └────────────┬────────────┘
              │ trigger SQL su INSERT/UPDATE/DELETE
              ▼
@@ -106,7 +107,7 @@ In sintesi: **la pipeline dati (CDC → broker → DLQ → Bronze/Silver/Gold �
 └─────────────────────────┘
 ```
 
-Un evento CDC segue quindi sempre lo stesso percorso: transazione SQL → trigger → riga di log → evento Debezium-like → validazione nel broker → (se valido) Bronze → Silver → Gold → snapshot nel catalogo. Se un evento non passa la validazione dello schema (es. `order_id` mancante, importo negativo, stato non ammesso), finisce nella Dead-Letter Queue invece che nel Bronze, e resta lì finché non viene riparato manualmente dalla dashboard ("Auto-Healing Replay").
+Un evento CDC segue quindi sempre lo stesso percorso: transazione SQL → trigger → riga di log → evento Debezium-like → validazione nel broker → (se valido) Bronze → Silver → Gold → snapshot nel catalogo. Se un evento non passa la validazione dello schema (es. `entry_id` mancante, importo negativo, stato non ammesso), finisce nella Dead-Letter Queue invece che nel Bronze, e resta lì finché non viene riparato manualmente dalla dashboard ("Auto-Healing Replay").
 
 ---
 
@@ -118,6 +119,7 @@ CHANGE DATA CAPTURE/
 ├── Avvia LedgerStream CDC.bat       # Lanciatore Windows a doppio click
 ├── main.py                        # Entrypoint CLI: esegue la pipeline una volta e stampa un report
 ├── dashboard.py                   # Entrypoint Streamlit (bootstrap sessione + routing viste)
+├── rest_gateway.py                 # Gateway FastAPI reale per /api/v1/cdc/events (processo separato, opzionale)
 ├── requirements.txt                # Dipendenze runtime
 ├── requirements-dev.txt            # + pytest, per lo sviluppo/test
 ├── config.json                     # Configurazione persistita (creata/aggiornata dalla dashboard)
@@ -128,11 +130,12 @@ CHANGE DATA CAPTURE/
 │
 ├── src/ledgerstream_cdc/                 # Motore, senza dipendenze da Streamlit
 │   ├── config.py                    # Percorsi dati e configurazione (default + config.json)
-│   ├── real_cdc.py                  # RealCDCEngine (SQLite/WAL) + PostgresCDCConnector (stub)
+│   ├── real_cdc.py                  # RealCDCEngine (SQLite/WAL) + PostgresCDCConnector (pgoutput reale)
 │   ├── event_broker.py              # EventBroker: validazione, DLQ, circuit breaker, auto-healing
 │   ├── medallion_processor.py       # MedallionProcessor: Bronze/Silver/Gold, compattazione, riconciliazione
 │   ├── iceberg_storage.py           # IcebergTableManager: catalogo snapshot in stile Iceberg
 │   ├── external_api.py              # ExternalAPIConnector: ingestione payload esterni, template SaaS
+│   ├── audit_ledger.py              # AuditLedger: chain of custody SHA-256/HMAC reale, persistita su disco
 │   ├── sherlock_ai.py               # SherlockAIEngine: rilevazione anomalie (vedi limiti in sezione 2)
 │   └── security.py                  # SecurityShieldEngine: rate limit, HMAC, sanitizzazione, checksum
 │
@@ -140,19 +143,20 @@ CHANGE DATA CAPTURE/
 │   ├── brand.py                     # Nome prodotto, tagline, versione (fonte unica di verità)
 │   ├── theme.py                     # Design token + CSS iniettato (tema dark/light)
 │   ├── components.py                # Badge, card, KPI, topbar, empty state
-│   ├── charts.py                    # Grafici Altair a tema
+│   ├── charts.py                    # Grafici Altair a tema (incl. percentili di latenza)
 │   ├── context.py                   # Bundle "Ctx" con i riferimenti a engine/broker/ecc. per le viste
 │   └── views/                       # Una vista per ogni sezione della dashboard
-│       ├── overview.py              # Control Tower: KPI, riconciliazione, Gold layer
+│       ├── overview.py              # Control Tower: KPI, percentili latenza, riconciliazione, Gold layer
 │       ├── cdc_stream.py            # Real CDC Stream: log before/after filtrabile
 │       ├── db_studio.py             # DB Studio: esploratore tabelle + editor SQL
 │       ├── medallion.py             # Medallion Layers: ispezione Bronze/Silver/Gold
 │       ├── iceberg.py               # Iceberg & Time Travel: storico snapshot, diff, DDL
 │       ├── dlq.py                   # Smart DLQ: simulazione errori, auto-healing
+│       ├── audit.py                 # Audit & Compliance: chain of custody reale
 │       ├── config.py                # Configuration Studio: catalogo connettori (LIVE/SIMULATO)
-│       └── guide.py                 # Guida rapida integrata
+│       └── guide.py                 # Guida rapida — executive summary con diagramma SVG + KPI live
 │
-├── tests/                           # Suite pytest (51 test alla data di stesura)
+├── tests/                           # Suite pytest (64 test alla data di stesura)
 │   ├── conftest.py                  # Fixture per isolare i test dalla cartella data/ reale
 │   ├── test_config.py
 │   ├── test_event_broker.py
@@ -160,15 +164,19 @@ CHANGE DATA CAPTURE/
 │   ├── test_medallion_compaction.py
 │   ├── test_pipeline_integration.py # Test end-to-end dell'intera pipeline
 │   ├── test_security.py
-│   └── test_sherlock_ai.py
+│   ├── test_sherlock_ai.py
+│   ├── test_audit_ledger.py         # AuditLedger: checksum reali, idempotenza, corruzione log
+│   ├── test_postgres_cdc_connector.py # Decoder pgoutput: messaggi costruiti a mano per spec
+│   └── test_rest_gateway.py         # Gateway FastAPI via TestClient (skip se fastapi non installato)
 │
 └── data/                            # Storage su disco (creato automaticamente, ignorato da git)
     ├── operational_db.sqlite        # Database operativo + log CDC
     ├── bronze/                      # File Parquet grezzi, uno o più per batch
-    ├── silver/                      # orders_silver.parquet (stato deduplicato)
-    ├── gold/                        # kpi_revenue_summary.parquet (aggregati)
+    ├── silver/                      # ledger_entries_silver.parquet (stato deduplicato)
+    ├── gold/                        # kpi_ledger_summary.parquet (aggregati)
     ├── iceberg_catalog/             # catalog_metadata.json + snapshots/*.parquet
-    └── dlq/                         # Messaggi in quarantena, uno per file JSON
+    ├── dlq/                         # Messaggi in quarantena, uno per file JSON
+    └── audit/                       # chain_of_custody.jsonl (checksum snapshot, verifiche HMAC)
 ```
 
 ---
@@ -259,7 +267,16 @@ SELECT pg_create_logical_replication_slot('ledgerstream_cdc_slot', 'pgoutput');
 
 Per MySQL, l'equivalente è abilitare il binary log (`log_bin`, `binlog_format = ROW` in `my.cnf`) e creare un utente con privilegi `REPLICATION SLAVE, REPLICATION CLIENT`.
 
-È importante sapere che, allo stato attuale del codice, **collegare questi valori in `config.json` non è sufficiente**: il connettore PostgreSQL reale (`PostgresCDCConnector`) è uno stub non completato (vedi sezione 2) e va implementato per davvero (installando `psycopg2-binary` e completando `connect_and_stream_wal()`) prima che l'ingestione da un database esterno funzioni.
+È importante sapere che, allo stato attuale del codice, **collegare questi valori in `config.json` non è sufficiente**: la dashboard continua a usare `RealCDCEngine` su SQLite indipendentemente da cosa è salvato in `config.json`. `PostgresCDCConnector` (vedi sezione 2) è implementato e testato a livello di decodifica del protocollo, ma va collegato esplicitamente al posto di `RealCDCEngine` per usarlo con un PostgreSQL reale, e richiede `pip install psycopg2-binary`.
+
+### 7.2 Avviare il gateway REST reale
+
+```bash
+pip install fastapi uvicorn
+uvicorn rest_gateway:app --port 8600
+```
+
+A quel punto `POST http://localhost:8600/api/v1/cdc/events` (vedi il comando `curl` completo nella tab "REST API Esterna" della dashboard) è un endpoint realmente raggiungibile che convalida il Bearer token, applica rate limiting e sanitizzazione, e fa attraversare l'evento a Bronze/Silver/Gold/Iceberg sullo stesso `data/` usato dalla dashboard.
 
 ---
 
@@ -267,29 +284,32 @@ Per MySQL, l'equivalente è abilitare il binary log (`log_bin`, `binlog_format =
 
 All'avvio la dashboard mostra una barra laterale con selezione tema (dark/light), navigazione tra le sezioni e tre pannelli di azione (Simulazione guidata, Background Monitor, Transazione SQL manuale). Le sezioni principali sono:
 
-### 8.1 Guida rapida
-Spiegazione sintetica di cosa fa ogni sezione, utile come promemoria interno all'app.
+### 8.1 Guida rapida — Executive Summary
+La prima schermata non è solo teoria: mostra un diagramma architetturale reso graficamente (SVG, non ASCII-art) del flusso DB → CDC Engine → Event Broker → Medallion → Iceberg Catalog → Control Tower, quattro metriche headline calcolate sullo stato reale del processo in esecuzione (movimenti catturati, integrità dati, stato pipeline, snapshot Iceberg), e sotto la spiegazione sintetica di cosa fa ogni sezione.
 
 ### 8.2 Control Tower
-Vista principale: contatori in tempo reale (eventi catturati, offset processato, messaggi in DLQ, bot isolati, latenza media di ingestion), grafico di throughput, stato del motore, e il **Data Reconciliation & Parity Verifier**: confronta riga per riga (conteggio + somma degli importi) il database operativo con la tabella Silver, per verificare che non ci sia stata perdita di dati durante l'elaborazione. Se viene rilevata una discrepanza, il pulsante "Auto-Riconcilia Data Drift" ricostruisce Silver e Gold direttamente dallo stato attuale del database operativo. In fondo, i KPI di business calcolati dal layer Gold (fatturato e distribuzione ordini per stato).
+Vista principale: contatori in tempo reale (eventi catturati, offset processato, messaggi in DLQ, bot isolati), **percentili di latenza di ingestion p50/p95/p99** (non solo una media, che nasconderebbe i picchi di coda), grafico di throughput, stato del motore, e il **Data Reconciliation & Parity Verifier**: confronta riga per riga (conteggio + somma degli importi) il database operativo con la tabella Silver, per verificare che non ci sia stata perdita di dati durante l'elaborazione. Se viene rilevata una discrepanza, il pulsante "Auto-Riconcilia Data Drift" ricostruisce Silver e Gold direttamente dallo stato attuale del database operativo. In fondo, i KPI di business calcolati dal layer Gold (importi e distribuzione movimenti per stato).
 
 ### 8.3 Real CDC Stream (WAL)
-Elenco filtrabile e paginato degli eventi catturati, con vista `before`/`after` in stile Debezium per ogni transazione, filtro per operazione (INSERT/UPDATE/DELETE), per tabella e per ricerca testuale su Order ID / Transaction ID.
+Elenco filtrabile e paginato degli eventi catturati, con vista `before`/`after` in stile Debezium per ogni transazione, filtro per operazione (INSERT/UPDATE/DELETE), per tabella e per ricerca testuale su Entry ID / Transaction ID.
 
 ### 8.4 DB Studio & SQL Console
-Esploratore delle tabelle (`orders`, `_ledgerstream_cdc_log`) ed editor SQL libero con alcuni "Quick Snippet" precompilati (SELECT/INSERT/UPDATE/DELETE). Le query potenzialmente distruttive (`DROP`, `DELETE`, `TRUNCATE`, `ALTER`) richiedono una spunta di conferma esplicita prima di poter essere eseguite. Ogni comando DML eseguito da qui genera immediatamente un evento CDC reale, visibile subito dopo nella sezione Real CDC Stream.
+Esploratore delle tabelle (`ledger_entries`, `_ledgerstream_cdc_log`) ed editor SQL libero con alcuni "Quick Snippet" precompilati (SELECT/INSERT/UPDATE/DELETE). Le query potenzialmente distruttive (`DROP`, `DELETE`, `TRUNCATE`, `ALTER`) richiedono una spunta di conferma esplicita prima di poter essere eseguite. Ogni comando DML eseguito da qui genera immediatamente un evento CDC reale, visibile subito dopo nella sezione Real CDC Stream.
 
 ### 8.5 Medallion Layers
 Ispezione dei tre livelli: Bronze (log grezzo, uno o più file Parquet non ancora compattati), Silver (tabella deduplicata) e Gold (aggregati). Include un pulsante per ricalcolare Silver/Gold dal Bronze corrente e uno per compattare i molti piccoli file Bronze in un unico file (con verifica del conteggio righe prima di cancellare gli originali, per evitare perdite silenziose).
 
 ### 8.6 Iceberg & Time Travel
-Storico di tutti gli snapshot committati, con possibilità di selezionare due snapshot (A e B) e vederne il diff: righe aggiunte, righe rimosse, variazione di fatturato. Include anche una sezione di "Schema Evolution" che permette di aggiungere una nuova colonna ai metadati del catalogo (solo a livello di metadati, non riscrive i file Parquet esistenti).
+Storico di tutti gli snapshot committati, con possibilità di selezionare due snapshot (A e B) e vederne il diff: righe aggiunte, righe rimosse, variazione di importo netto. Include anche una sezione di "Schema Evolution" che permette di aggiungere una nuova colonna ai metadati del catalogo (solo a livello di metadati, non riscrive i file Parquet esistenti).
 
 ### 8.7 Smart DLQ & Auto-Healing
-Permette di iniettare un evento volutamente corrotto (per testare la validazione), vedere come viene isolato in DLQ con il relativo codice di errore, e poi eseguire l'"Auto-Healing Replay": applica regole di riparazione automatica (es. importo negativo → valore assoluto, order_id mancante → generato, stato non valido → `PENDING`), ri-valida ogni messaggio con lo stesso controllo usato per gli eventi normali, e solo se la riparazione è sufficiente lo re-inserisce nel flusso principale.
+Permette di iniettare un evento volutamente corrotto (per testare la validazione), vedere come viene isolato in DLQ con il relativo codice di errore, e poi eseguire l'"Auto-Healing Replay": applica regole di riparazione automatica (es. importo negativo → valore assoluto, entry_id mancante → generato, stato non valido → `PENDING`), ri-valida ogni messaggio con lo stesso controllo usato per gli eventi normali, e solo se la riparazione è sufficiente lo re-inserisce nel flusso principale.
 
-### 8.8 Configuration Studio
-Catalogo di 12 categorie di connettori (Database, Kafka, REST API, SaaS, Sherlock AI, Legacy Banking, SAP/Snowflake, Singer/Airbyte, Airflow, OpenMetadata, Slack, Security). Ogni categoria è etichettata **LIVE** o **SIMULATO** — vedi la tabella completa nella sezione 2 per sapere esattamente cosa succede dietro le quinte di ciascun pulsante. Nella categoria "Database (CDC)" è presente anche un pannello **"Reset ambiente demo"**: cancella in modo permanente tutto lo stato locale (database operativo, Bronze/Silver/Gold, DLQ, catalogo Iceberg) per permettere di ripartire da zero prima di una nuova demo, senza dover chiudere l'app e cancellare manualmente la cartella `data/`.
+### 8.8 Audit & Compliance
+A differenza delle altre sezioni "enterprise", qui non c'è nulla di simulato: ogni volta che viene committato uno snapshot Iceberg, la vista calcola davvero il digest SHA-256 dei byte del file Parquet fisico e lo appende a un registro JSONL persistito su disco (`data/audit/chain_of_custody.jsonl`), che sopravvive al riavvio della dashboard. Include anche un tool di test che calcola e verifica realmente una firma HMAC-SHA256 su un payload a scelta, anch'esso loggato nel registro.
+
+### 8.9 Configuration Studio
+Catalogo di 12 categorie di connettori (Database, Kafka, REST API, SaaS, Sherlock AI, Legacy Banking, SAP/Snowflake, Singer/Airbyte, Airflow, OpenMetadata, Slack, Security). Ogni categoria è etichettata **LIVE** o **SIMULATO** — vedi la tabella completa nella sezione 2 per sapere esattamente cosa succede dietro le quinte di ciascun pulsante. Nella categoria "Database (CDC)" è presente anche un pannello **"Reset ambiente demo"**: cancella in modo permanente tutto lo stato locale (database operativo, Bronze/Silver/Gold, DLQ, catalogo Iceberg, registro di audit) per permettere di ripartire da zero prima di una nuova demo, senza dover chiudere l'app e cancellare manualmente la cartella `data/`.
 
 ---
 
@@ -307,7 +327,7 @@ Utile per verificare rapidamente che l'installazione funzioni, per l'uso in scri
 
 ## 10. Test automatici
 
-Il progetto include una suite di 51 test (`pytest`), che copre configurazione, event broker (validazione, DLQ, circuit breaker, auto-healing), compattazione Bronze, integrazione end-to-end dell'intera pipeline, sicurezza e Sherlock AI. I test usano una fixture (`isolated_dirs` in `tests/conftest.py`) che reindirizza tutti i percorsi su disco verso una cartella temporanea, così l'esecuzione dei test non tocca mai la cartella `data/` reale del progetto.
+Il progetto include una suite di 64 test (`pytest`), che copre configurazione, event broker (validazione, DLQ, circuit breaker, auto-healing), compattazione Bronze, integrazione end-to-end dell'intera pipeline, sicurezza, Sherlock AI, il decoder del protocollo `pgoutput` di PostgreSQL, il registro di audit (checksum reali, idempotenza) e il gateway REST FastAPI (quest'ultimo si salta automaticamente se `fastapi`/`httpx` non sono installati). I test usano una fixture (`isolated_dirs` in `tests/conftest.py`) che reindirizza tutti i percorsi su disco verso una cartella temporanea, così l'esecuzione dei test non tocca mai la cartella `data/` reale del progetto.
 
 ```bash
 pip install -r requirements.txt -r requirements-dev.txt
@@ -332,11 +352,11 @@ docker-compose up --build -d
 
 Questa sezione riassume in un unico posto i limiti già descritti in dettaglio nella sezione 2, per chi vuole solo la lista veloce:
 
-- **Il broker eventi vive in memoria**: riavviare il processo Streamlit azzera i contatori di eventi/DLQ (ma non i file Parquet già scritti su disco, che restano).
+- **Il broker eventi vive in memoria**: riavviare il processo Streamlit (o il gateway FastAPI) azzera i contatori di eventi/DLQ di quel processo (ma non i file Parquet già scritti su disco, che restano). Dashboard e gateway sono due processi separati con broker indipendenti — vedi sezione 2.
 - **Il catalogo "Iceberg" è un'implementazione custom**, non la libreria/formato Apache Iceberg reale: non è leggibile da Spark/Trino come una vera tabella Iceberg.
-- **Il connettore PostgreSQL reale non è completato**: è presente come traccia/documentazione di come si scriverebbe, non come funzionalità pronta all'uso.
+- **Il connettore PostgreSQL reale (`PostgresCDCConnector`) non è stato esercitato contro un vero server PostgreSQL** in questo ambiente: la decodifica del protocollo `pgoutput` è implementata e testata unitariamente, ma non collegata di default alla dashboard (che continua a usare SQLite).
 - **Il modello "Autoencoder" in Sherlock AI non è una rete neurale**: è un calcolo statistico semplificato con un nome preso in prestito dal deep learning.
-- **Non esiste un endpoint HTTP reale** per l'ingestione REST esterna: il pulsante di test nella dashboard chiama la funzione Python direttamente, senza rete.
+- **L'endpoint REST reale (`rest_gateway.py`) gira in un processo separato dalla dashboard**: va avviato a parte con `uvicorn`, non parte automaticamente con `streamlit run dashboard.py`.
 - **La sincronizzazione con OpenMetadata non esegue una vera chiamata HTTP** (il codice della richiesta è commentato).
 - **Le sezioni "Legacy Banking", "SAP HANA & Snowflake", "Singer/Airbyte", "Slack Alerting" sono mockup di interfaccia**: mostrano campi di configurazione ed esempi realistici, ma nessun pulsante "Test connessione" in queste sezioni contatta davvero un servizio esterno.
 - **Il sanitizzatore anti-SQL-injection è basato su parole chiave**, non su un vero parser SQL: è dimostrativo, non va usato come unica difesa in un sistema esposto pubblicamente.
@@ -351,8 +371,8 @@ Nessuno di questi punti impedisce al progetto di funzionare per lo scopo per cui
 Essendo rilasciato gratuitamente con licenza MIT, il codice può essere:
 
 - **Studiato**: ogni modulo in `src/ledgerstream_cdc/` è pensato per essere leggibile in isolamento e mostra un pattern specifico (validazione di schema, circuit breaker, deduplica via window function SQL, versionamento di snapshot, ecc.) che si ritrova identico in sistemi di produzione reali, solo implementato con strumenti più leggeri.
-- **Eseguito e modificato liberamente**: si può cambiare lo schema della tabella `orders`, aggiungere nuove tabelle operative, cambiare le regole di validazione o di auto-healing, aggiungere nuovi livelli Medallion, cambiare il tema grafico.
-- **Usato come base per completare le parti indicate come "non implementate"**: ad esempio completando davvero il connettore PostgreSQL (`PostgresCDCConnector`), oppure montando `ExternalAPIConnector` (in `src/ledgerstream_cdc/external_api.py`) dietro un vero server FastAPI per rendere raggiungibile via rete l'endpoint REST descritto nella sezione 2.
+- **Eseguito e modificato liberamente**: si può cambiare lo schema della tabella `ledger_entries`, aggiungere nuove tabelle operative, cambiare le regole di validazione o di auto-healing, aggiungere nuovi livelli Medallion, cambiare il tema grafico.
+- **Usato come base per estendere le parti già reali**: ad esempio collegando `PostgresCDCConnector` a un PostgreSQL vero al posto di `RealCDCEngine` su SQLite, oppure mettendo `rest_gateway.py` dietro un reverse proxy con TLS per esporlo oltre `localhost`.
 - **Usato come portfolio tecnico o materiale di colloquio**: il codice dimostra familiarità pratica con i concetti di CDC, event streaming, architettura Medallion e versionamento dati stile Iceberg — a condizione di descriverne onestamente, come fatto in questo README, cosa è realmente implementato e cosa è illustrativo.
 - **Esteso con un broker reale**: sostituendo `EventBroker` con un client Kafka/Redpanda vero (il `docker-compose.yml` include già un container Redpanda pronto all'uso come punto di partenza).
 

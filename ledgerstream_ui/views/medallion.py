@@ -49,8 +49,8 @@ def render(ctx: Ctx) -> None:
             st.rerun()
 
     bronze_files = list(BRONZE_DIR.glob("*.parquet"))
-    silver_file = SILVER_DIR / "orders_silver.parquet"
-    gold_file = GOLD_DIR / "kpi_revenue_summary.parquet"
+    silver_file = SILVER_DIR / "ledger_entries_silver.parquet"
+    gold_file = GOLD_DIR / "kpi_ledger_summary.parquet"
 
     k1, k2, k3 = st.columns(3)
     with k1:
@@ -77,7 +77,7 @@ def render(ctx: Ctx) -> None:
             empty_state("🟤", "Nessun file Bronze", "Esegui una transazione per generare il primo batch.")
 
     with mt2:
-        st.caption("Deduplicazione per order_id (ultimo stato per ts_ms + offset), righe DELETE escluse.")
+        st.caption("Deduplicazione per entry_id (ultimo stato per ts_ms + offset), righe DELETE escluse.")
         if silver_file.exists():
             s_df = con.execute(f"SELECT * FROM read_parquet('{silver_file}')").fetchdf()
             st.dataframe(s_df, width="stretch", hide_index=True)
@@ -85,7 +85,7 @@ def render(ctx: Ctx) -> None:
             empty_state("⚪", "Silver non ancora calcolato", "Elabora almeno un batch Bronze.")
 
     with mt3:
-        st.caption("Aggregati di business per stato ordine (COUNT, SUM, AVG).")
+        st.caption("Aggregati di business per stato movimento (COUNT, SUM, AVG).")
         if gold_file.exists():
             g_df = con.execute(f"SELECT * FROM read_parquet('{gold_file}')").fetchdf()
             st.dataframe(g_df, width="stretch", hide_index=True)

@@ -33,21 +33,21 @@ def render(ctx: Ctx) -> None:
 
     ca, cb = st.columns(2)
     with ca, card("🧪 Simula evento corrotto da bot esterno"):
-        st.caption("Inietta un payload malformato (op non valido, importo negativo, order_id nullo) per testare validazione e DLQ.")
+        st.caption("Inietta un payload malformato (op non valido, importo negativo, entry_id nullo) per testare validazione e DLQ.")
         if st.button("Inietta evento corrotto", width="stretch"):
             poisoned_event = {
                 "event_id": str(uuid.uuid4()),
                 "op": "INVALID_OP",
                 "ts_ms": int(time.time() * 1000),
-                "after": {"order_id": None, "amount": -999.00, "status": "UNKNOWN_ENUM"},
-                "source": {"table": "orders", "db": "operational_db", "connector": "rogue_bot_service", "txId": "tx_err_99"},
+                "after": {"entry_id": None, "amount": -999.00, "status": "UNKNOWN_ENUM"},
+                "source": {"table": "ledger_entries", "db": "operational_db", "connector": "rogue_bot_service", "txId": "tx_err_99"},
             }
             broker.publish_events(ctx.topic_raw, [poisoned_event])
             st.warning("Evento corrotto inviato dal connettore 'rogue_bot_service'.")
             st.rerun()
 
     with cb, card("🔄 Ripara e riprocessa DLQ"):
-        st.caption("Applica le regole di force-repair (order_id, amount, status, op) e rivalida ogni messaggio prima di reiniettarlo nel topic.")
+        st.caption("Applica le regole di force-repair (entry_id, amount, status, op) e rivalida ogni messaggio prima di reiniettarlo nel topic.")
         if st.button("Auto-Healing Replay", type="primary", width="stretch", disabled=not dlq_log):
             success, failed = broker.replay_and_heal_dlq_messages()
             if success > 0:

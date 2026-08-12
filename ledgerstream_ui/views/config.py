@@ -40,7 +40,7 @@ def _render_database(ctx: Ctx) -> None:
     if "SQL_SERVER" in target_db:
         st.code(
             "EXEC sys.sp_cdc_enable_db;\n"
-            "EXEC sys.sp_cdc_enable_table @source_schema = N'dbo', @source_name = N'orders', @role_name = NULL;",
+            "EXEC sys.sp_cdc_enable_table @source_schema = N'dbo', @source_name = N'ledger_entries', @role_name = NULL;",
             language="sql",
         )
     elif "POSTGRESQL" in target_db:
@@ -74,11 +74,11 @@ def _render_database(ctx: Ctx) -> None:
         confirm_reset = st.checkbox("Confermo di voler cancellare permanentemente tutti i dati locali")
         if st.button("🗑️ Reset totale ambiente", type="primary", disabled=not confirm_reset):
             import shutil
-            from src.ledgerstream_cdc.config import DATA_DIR, BRONZE_DIR, SILVER_DIR, GOLD_DIR, ICEBERG_DIR, DLQ_DIR
+            from src.ledgerstream_cdc.config import DATA_DIR, BRONZE_DIR, SILVER_DIR, GOLD_DIR, ICEBERG_DIR, DLQ_DIR, AUDIT_DIR
 
             ctx.cdc.stop_auto_monitoring_daemon()
             shutil.rmtree(DATA_DIR, ignore_errors=True)
-            for path in [DATA_DIR, BRONZE_DIR, SILVER_DIR, GOLD_DIR, ICEBERG_DIR, DLQ_DIR]:
+            for path in [DATA_DIR, BRONZE_DIR, SILVER_DIR, GOLD_DIR, ICEBERG_DIR, DLQ_DIR, AUDIT_DIR]:
                 path.mkdir(parents=True, exist_ok=True)
 
             for key in ["cdc", "broker", "medallion", "iceberg", "duckdb_con", "auto_monitor"]:
@@ -131,15 +131,15 @@ def _render_rest_api(ctx: Ctx) -> None:
         "curl -X POST https://<il-tuo-gateway>/api/v1/cdc/events \\\n"
         "  -H \"Authorization: Bearer LedgerStreamApiSecretKey2026\" \\\n"
         "  -H \"Content-Type: application/json\" \\\n"
-        "  -d '{\"event_type\": \"I\", \"object\": \"orders\", \"data\": {\"order_id\": \"ORD_API_99\", \"amount\": 890.00, \"status\": \"COMPLETED\"}}'",
+        "  -d '{\"event_type\": \"I\", \"object\": \"ledger_entries\", \"data\": {\"entry_id\": \"LDG_API_99\", \"amount\": 890.00, \"currency\": \"EUR\", \"status\": \"SETTLED\"}}'",
         language="bash",
     )
     if st.button("🧪 Test ingestione evento REST (in-process, nessuna rete)", type="primary"):
         from src.ledgerstream_cdc.external_api import ExternalAPIConnector
         ext_api = ExternalAPIConnector()
         sample_payload = {
-            "event_type": "I", "object": "orders",
-            "data": {"order_id": f"ORD_API_{uuid.uuid4().hex[:4].upper()}", "customer_id": "CLIENTE_REST_API", "amount": 750.00, "status": "COMPLETED"},
+            "event_type": "I", "object": "ledger_entries",
+            "data": {"entry_id": f"LDG_API_{uuid.uuid4().hex[:4].upper()}", "account_id": "ACC_REST_API", "counterparty_id": "CTP_GATEWAY", "amount": 750.00, "currency": "EUR", "status": "SETTLED"},
         }
         cdc_ev, _ = ext_api.ingest_external_api_event(sample_payload, "rest_api_webhook")
         ok, dlq = ctx.broker.publish_events(ctx.topic_raw, [cdc_ev])
@@ -188,7 +188,7 @@ def _render_sherlock(ctx: Ctx) -> None:
     if st.button("🧪 Analizza transazione sospetta", type="primary"):
         from src.ledgerstream_cdc.sherlock_ai import SherlockAIEngine
         sherlock = SherlockAIEngine(model_type=selected_code, anomaly_sensitivity=sensitivity)
-        suspicious_event = {"after": {"order_id": f"ORD_FRAUD_{uuid.uuid4().hex[:4].upper()}", "customer_id": "ROGUE_CLIENT", "amount": 18500.00, "status": "PENDING"}}
+        suspicious_event = {"after": {"entry_id": f"LDG_FRAUD_{uuid.uuid4().hex[:4].upper()}", "account_id": "ACC_ROGUE_CLIENT", "amount": 18500.00, "status": "PENDING"}}
         is_anomaly, risk_score, reason, model_name = sherlock.analyze_event_anomaly(suspicious_event)
         (st.error if is_anomaly else st.success)(f"[{model_name}] Risk Score {risk_score}: {reason}")
 
@@ -272,7 +272,7 @@ def _render_governance(ctx: Ctx) -> None:
         from src.ledgerstream_cdc.external_api import ExternalAPIConnector
         ext_api = ExternalAPIConnector(openmetadata_url=om_url)
         res = ext_api.publish_data_lineage_to_openmetadata(
-            "orders_silver", [{"name": "order_id", "type": "STRING"}, {"name": "amount", "type": "DOUBLE"}], "snap_1001",
+            "ledger_entries_silver", [{"name": "entry_id", "type": "STRING"}, {"name": "amount", "type": "DOUBLE"}], "snap_1001",
         )
         st.success(f"Sincronizzazione inviata a `{om_url}`. Risultato: {res['status']}")
         simulated_note("La chiamata REST verso OpenMetadata è simulata (nessun servizio esterno realmente contattato).")
@@ -314,7 +314,7 @@ def _render_security(ctx: Ctx) -> None:
         rate_ok, rate_msg = sec_shield.check_rate_limit()
         st.info(rate_msg)
         if st.button("🧪 Test Sanitizer Anti-SQL Injection"):
-            malicious_sample = {"event_type": "I", "data": {"order_id": "ORD_99'; DROP TABLE orders;--", "amount": 100.0}}
+            malicious_sample = {"event_type": "I", "data": {"entry_id": "LDG_99'; DROP TABLE ledger_entries;--", "amount": 100.0}}
             safe, payload, msg = sec_shield.sanitize_payload(malicious_sample)
             (st.success if safe else st.error)("Payload sicuro." if safe else msg)
     with col_sec2:

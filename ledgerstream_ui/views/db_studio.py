@@ -21,7 +21,7 @@ def render(ctx: Ctx) -> None:
     col_db1, col_db2 = st.columns([1, 2])
 
     with col_db1, card("📋 Esploratore Tabelle"):
-        selected_table = st.selectbox("Tabella operativa", ["orders", "_ledgerstream_cdc_log"])
+        selected_table = st.selectbox("Tabella operativa", ["ledger_entries", "_ledgerstream_cdc_log"])
 
         conn = sqlite3.connect(ctx.cdc.db_path)
         t_df = pd.read_sql_query(f"SELECT * FROM {selected_table} ORDER BY 1 DESC LIMIT 25", conn)
@@ -32,21 +32,21 @@ def render(ctx: Ctx) -> None:
 
     with col_db2, card("✏️ SQL Console & Quick Snippets"):
         if "sql_console_query" not in st.session_state:
-            st.session_state.sql_console_query = "SELECT order_id, customer_id, amount, status FROM orders ORDER BY updated_at DESC LIMIT 5"
+            st.session_state.sql_console_query = "SELECT entry_id, account_id, amount, currency, status FROM ledger_entries ORDER BY updated_at DESC LIMIT 5"
 
         snip1, snip2, snip3, snip4 = st.columns(4)
         if snip1.button("📝 SELECT", width="stretch"):
-            st.session_state.sql_console_query = "SELECT * FROM orders WHERE amount > 200 ORDER BY amount DESC"
+            st.session_state.sql_console_query = "SELECT * FROM ledger_entries WHERE amount > 200 ORDER BY amount DESC"
         if snip2.button("⚡ INSERT", width="stretch"):
-            new_id = f"ORD_SQL_{uuid.uuid4().hex[:4].upper()}"
+            new_id = f"LDG_SQL_{uuid.uuid4().hex[:4].upper()}"
             st.session_state.sql_console_query = (
-                f"INSERT INTO orders (order_id, customer_id, amount, status) "
-                f"VALUES ('{new_id}', 'CLIENTE_SQL_STUDIO', 880.00, 'PENDING')"
+                f"INSERT INTO ledger_entries (entry_id, account_id, counterparty_id, amount, currency, status) "
+                f"VALUES ('{new_id}', 'ACC_SQL_STUDIO', 'CTP_GENERICO', 880.00, 'EUR', 'PENDING')"
             )
         if snip3.button("🔄 UPDATE", width="stretch"):
-            st.session_state.sql_console_query = "UPDATE orders SET status = 'COMPLETED', amount = amount + 50.00 WHERE status = 'PENDING'"
+            st.session_state.sql_console_query = "UPDATE ledger_entries SET status = 'SETTLED', amount = amount + 50.00 WHERE status = 'PENDING'"
         if snip4.button("🗑️ DELETE", width="stretch"):
-            st.session_state.sql_console_query = "DELETE FROM orders WHERE status = 'CANCELLED'"
+            st.session_state.sql_console_query = "DELETE FROM ledger_entries WHERE status = 'FLAGGED'"
 
         sql_input = st.text_area("Console SQL", key="sql_console_query", height=110)
 

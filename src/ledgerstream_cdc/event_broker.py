@@ -72,7 +72,7 @@ class EventBroker:
             # Auto-patch lowercase status
             if "status" in payload and isinstance(payload["status"], str):
                 upper_st = payload["status"].upper().strip()
-                if upper_st in ["PENDING", "PROCESSING", "COMPLETED", "SHIPPED", "CANCELLED"] and upper_st != payload["status"]:
+                if upper_st in ["PENDING", "PROCESSING", "SETTLED", "REVERSED", "FLAGGED"] and upper_st != payload["status"]:
                     payload["status"] = upper_st
                     healed = True
                     
@@ -104,7 +104,7 @@ class EventBroker:
                     "topic": topic,
                     "partition": 0,
                     "offset": len(self.raw_topic_log),
-                    "key": after_payload.get("order_id") or before_payload.get("order_id"),
+                    "key": after_payload.get("entry_id") or before_payload.get("entry_id"),
                     "value": event,
                     "was_auto_healed": was_healed,
                     "timestamp": int(time.time() * 1000)
@@ -157,9 +157,9 @@ class EventBroker:
             return False, "EMPTY_ROW_PAYLOAD", "Payload data state (before/after) is null or missing."
         
         # Quality check 1: Primary key check
-        order_id = payload.get("order_id")
-        if not order_id or not isinstance(order_id, str):
-            return False, "MISSING_PRIMARY_KEY", "Order ID primary key is missing or invalid."
+        entry_id = payload.get("entry_id")
+        if not entry_id or not isinstance(entry_id, str):
+            return False, "MISSING_PRIMARY_KEY", "Ledger entry ID primary key is missing or invalid."
 
         # Quality check 2: Amount check
         amount = payload.get("amount")
@@ -167,7 +167,7 @@ class EventBroker:
             return False, "INVALID_AMOUNT_VALUE", f"Amount value '{amount}' is negative, null, or non-numeric."
 
         # Quality check 3: Status Enum check
-        valid_statuses = ["PENDING", "PROCESSING", "COMPLETED", "SHIPPED", "CANCELLED"]
+        valid_statuses = ["PENDING", "PROCESSING", "SETTLED", "REVERSED", "FLAGGED"]
         status = payload.get("status")
         if status not in valid_statuses:
             return False, "INVALID_STATUS_ENUM", f"Status '{status}' is not a valid business status (expected: {valid_statuses})."
@@ -218,14 +218,14 @@ class EventBroker:
                 replayed_failed += 1
                 continue
 
-            # Repair Order ID
-            if not payload.get("order_id"):
-                payload["order_id"] = f"REPAIRED_{uuid.uuid4().hex[:4].upper()}"
+            # Repair Entry ID
+            if not payload.get("entry_id"):
+                payload["entry_id"] = f"REPAIRED_{uuid.uuid4().hex[:4].upper()}"
             # Repair Amount
             if payload.get("amount") is None or not isinstance(payload.get("amount"), (int, float)) or payload.get("amount") < 0:
                 payload["amount"] = 99.99
             # Repair Status
-            if payload.get("status") not in ["PENDING", "PROCESSING", "COMPLETED", "SHIPPED", "CANCELLED"]:
+            if payload.get("status") not in ["PENDING", "PROCESSING", "SETTLED", "REVERSED", "FLAGGED"]:
                 payload["status"] = "PENDING"
 
             # Re-validate the repaired event through the same schema gate as any
@@ -241,7 +241,7 @@ class EventBroker:
                 "topic": TOPIC_CDC_RAW,
                 "partition": 0,
                 "offset": len(self.raw_topic_log),
-                "key": payload["order_id"],
+                "key": payload["entry_id"],
                 "value": original,
                 "was_replayed_from_dlq": True,
                 "timestamp": int(time.time() * 1000)

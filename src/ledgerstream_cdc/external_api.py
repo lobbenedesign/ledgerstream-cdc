@@ -56,47 +56,50 @@ class ExternalAPIConnector:
         """
         return {
             "Stripe": {
-                "description": "Ingestione Webhook Pagamenti Stripe (charge.succeeded, customer.subscription.created)",
+                "description": "Ingestione Webhook Pagamenti Stripe (charge.succeeded, payout.paid) come movimenti di ledger",
                 "sample_payload": {
                     "event_type": "I",
                     "object": "stripe_payments",
                     "data": {
-                        "order_id": (payment_intent_id := f"pi_stripe_{uuid.uuid4().hex[:6]}"),
+                        "entry_id": (payment_intent_id := f"pi_stripe_{uuid.uuid4().hex[:6]}"),
                         "payment_intent_id": payment_intent_id,
-                        "customer_id": "cust_stripe_88",
+                        "account_id": "acc_stripe_88",
+                        "counterparty_id": "stripe_platform",
                         "amount": 299.00,
                         "currency": "EUR",
-                        "status": "COMPLETED"
+                        "status": "SETTLED"
                     }
                 }
             },
-            "HubSpot": {
-                "description": "Ingestione Webhook CRM HubSpot (deal.creation, contact.propertyChange)",
+            "SWIFT / ISO 20022": {
+                "description": "Ingestione messaggi di pagamento SWIFT MT103/ISO 20022 (pacs.008) come movimenti di ledger",
                 "sample_payload": {
                     "event_type": "I",
-                    "object": "hubspot_deals",
+                    "object": "swift_payments",
                     "data": {
-                        "order_id": (deal_id := f"deal_hub_{uuid.uuid4().hex[:6]}"),
-                        "deal_id": deal_id,
-                        "customer_id": "contact_hs_42",
+                        "entry_id": (swift_ref := f"swift_{uuid.uuid4().hex[:8].upper()}"),
+                        "swift_reference": swift_ref,
+                        "account_id": "IBAN_IT60X0542811101000000123456",
+                        "counterparty_id": "IBAN_DE89370400440532013000",
                         "amount": 4500.00,
-                        "pipeline": "enterprise_sales",
-                        "status": "SHIPPED"
+                        "currency": "EUR",
+                        "status": "PROCESSING"
                     }
                 }
             },
-            "Zendesk": {
-                "description": "Ingestione Webhook Supporto Zendesk (ticket.created, ticket.solved)",
+            "Plaid": {
+                "description": "Ingestione Webhook Plaid (TRANSACTIONS: SYNC_UPDATES_AVAILABLE) come movimenti di ledger",
                 "sample_payload": {
                     "event_type": "I",
-                    "object": "zendesk_tickets",
+                    "object": "plaid_transactions",
                     "data": {
-                        "order_id": (ticket_id := f"zd_ticket_{uuid.uuid4().hex[:6]}"),
-                        "ticket_id": ticket_id,
-                        "customer_id": "user_zd_19",
+                        "entry_id": (plaid_txn_id := f"plaid_{uuid.uuid4().hex[:6]}"),
+                        "plaid_transaction_id": plaid_txn_id,
+                        "account_id": "plaid_acc_19",
+                        "counterparty_id": "merchant_unknown",
                         "amount": 0.00,
-                        "priority": "HIGH",
-                        "status": "PROCESSING"
+                        "currency": "USD",
+                        "status": "FLAGGED"
                     }
                 }
             }

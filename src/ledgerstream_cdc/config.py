@@ -13,10 +13,11 @@ SILVER_DIR = DATA_DIR / "silver"
 GOLD_DIR = DATA_DIR / "gold"
 ICEBERG_DIR = DATA_DIR / "iceberg_catalog"
 DLQ_DIR = DATA_DIR / "dlq"
+AUDIT_DIR = DATA_DIR / "audit"
 CONFIG_FILE = BASE_DIR / "config.json"
 
 # Ensure all directories exist
-for path in [DATA_DIR, BRONZE_DIR, SILVER_DIR, GOLD_DIR, ICEBERG_DIR, DLQ_DIR]:
+for path in [DATA_DIR, BRONZE_DIR, SILVER_DIR, GOLD_DIR, ICEBERG_DIR, DLQ_DIR, AUDIT_DIR]:
     path.mkdir(parents=True, exist_ok=True)
 
 # Default Connection Configuration

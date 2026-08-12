@@ -2,7 +2,7 @@ from src.ledgerstream_cdc.sherlock_ai import SherlockAIEngine
 
 
 def _event(amount):
-    return {"after": {"order_id": "X", "amount": amount, "status": "PENDING"}}
+    return {"after": {"entry_id": "X", "amount": amount, "status": "PENDING"}}
 
 
 class TestZScoreModel:

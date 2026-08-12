@@ -7,13 +7,13 @@ from src.ledgerstream_cdc.event_broker import EventBroker
 from src.ledgerstream_cdc.config import TOPIC_CDC_RAW
 
 
-def _valid_insert_event(order_id="ORD_1", amount=100.0, status="PENDING", connector="test_connector"):
+def _valid_insert_event(entry_id="LDG_1", amount=100.0, status="PENDING", connector="test_connector"):
     return {
         "op": "I",
         "ts_ms": int(time.time() * 1000),
         "before": None,
-        "after": {"order_id": order_id, "amount": amount, "status": status},
-        "source": {"table": "orders", "db": "operational_db", "connector": connector, "txId": f"tx_{uuid.uuid4().hex[:6]}"},
+        "after": {"entry_id": entry_id, "amount": amount, "status": status},
+        "source": {"table": "ledger_entries", "db": "operational_db", "connector": connector, "txId": f"tx_{uuid.uuid4().hex[:6]}"},
     }
 
 
@@ -32,10 +32,10 @@ class TestValidateSchema:
         assert not is_valid
         assert code == "INVALID_OPERATION_TYPE"
 
-    def test_rejects_missing_order_id(self):
+    def test_rejects_missing_entry_id(self):
         broker = EventBroker()
         event = _valid_insert_event()
-        event["after"]["order_id"] = None
+        event["after"]["entry_id"] = None
         is_valid, code, _ = broker._validate_schema(event)
         assert not is_valid
         assert code == "MISSING_PRIMARY_KEY"
@@ -44,8 +44,8 @@ class TestValidateSchema:
         broker = EventBroker()
         is_valid, code, _ = broker._validate_schema({
             "op": "I", "ts_ms": 1, "before": None,
-            "after": {"order_id": "X", "amount": -5, "status": "PENDING"},
-            "source": {"table": "orders"},
+            "after": {"entry_id": "X", "amount": -5, "status": "PENDING"},
+            "source": {"table": "ledger_entries"},
         })
         assert not is_valid
         assert code == "INVALID_AMOUNT_VALUE"
@@ -89,7 +89,7 @@ class TestPublishEvents:
         broker = EventBroker()
         malformed = {
             "op": "D", "ts_ms": int(time.time() * 1000), "before": None, "after": None,
-            "source": {"table": "orders", "connector": "x", "txId": "t1"},
+            "source": {"table": "ledger_entries", "connector": "x", "txId": "t1"},
         }
         ok, dlq = broker.publish_events(TOPIC_CDC_RAW, [malformed])
         assert ok == 0 and dlq == 1
@@ -113,14 +113,14 @@ class TestPublishEvents:
 
 class TestReplayAndHeal:
     def test_invalid_op_is_repaired_and_replayed(self, isolated_dirs):
-        """Regression test: replay used to only repair order_id/amount/status,
+        """Regression test: replay used to only repair entry_id/amount/status,
         never 'op' itself, so the most common DLQ cause (an invalid op code)
         could never actually be healed."""
         broker = EventBroker()
         poisoned = {
             "op": "INVALID_OP", "ts_ms": int(time.time() * 1000),
-            "after": {"order_id": None, "amount": -999.0, "status": "UNKNOWN_ENUM"},
-            "source": {"table": "orders", "db": "operational_db", "connector": "rogue_bot_service", "txId": "tx_err_99"},
+            "after": {"entry_id": None, "amount": -999.0, "status": "UNKNOWN_ENUM"},
+            "source": {"table": "ledger_entries", "db": "operational_db", "connector": "rogue_bot_service", "txId": "tx_err_99"},
         }
         broker.publish_events(TOPIC_CDC_RAW, [poisoned])
         assert len(broker.dlq_topic_log) == 1
@@ -131,9 +131,9 @@ class TestReplayAndHeal:
         assert len(broker.dlq_topic_log) == 0
         replayed_value = broker.raw_topic_log[-1]["value"]
         assert replayed_value["op"] in ("I", "U")
-        assert replayed_value["after"]["order_id"] is not None
+        assert replayed_value["after"]["entry_id"] is not None
         assert replayed_value["after"]["amount"] >= 0
-        assert replayed_value["after"]["status"] in ["PENDING", "PROCESSING", "COMPLETED", "SHIPPED", "CANCELLED"]
+        assert replayed_value["after"]["status"] in ["PENDING", "PROCESSING", "SETTLED", "REVERSED", "FLAGGED"]
 
     def test_replay_removes_persisted_dlq_file(self, isolated_dirs):
         broker = EventBroker()
@@ -198,7 +198,7 @@ class TestDlqPersistenceOnRestart:
     def test_multiple_persisted_messages_reload_in_timestamp_order(self, isolated_dirs):
         broker1 = EventBroker()
         for i in range(3):
-            e = _valid_insert_event(order_id=f"ORD_{i}")
+            e = _valid_insert_event(entry_id=f"LDG_{i}")
             e["op"] = "INVALID_OP"
             broker1.publish_events(TOPIC_CDC_RAW, [e])
 

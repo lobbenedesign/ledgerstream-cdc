@@ -45,8 +45,8 @@ def render(ctx: Ctx) -> None:
         df_a = ctx.iceberg.get_snapshot_dataframe(snap_a["snapshot-id"])
         df_b = ctx.iceberg.get_snapshot_dataframe(snap_b["snapshot-id"])
 
-        ids_a = set(df_a["order_id"]) if "order_id" in df_a.columns else set()
-        ids_b = set(df_b["order_id"]) if "order_id" in df_b.columns else set()
+        ids_a = set(df_a["entry_id"]) if "entry_id" in df_a.columns else set()
+        ids_b = set(df_b["entry_id"]) if "entry_id" in df_b.columns else set()
         added = ids_b - ids_a
         removed = ids_a - ids_b
         amount_a = df_a["amount"].sum() if "amount" in df_a.columns else 0.0
@@ -56,15 +56,15 @@ def render(ctx: Ctx) -> None:
         with d1:
             kpi_card("Righe A → B", f"{len(df_a)} → {len(df_b)}")
         with d2:
-            kpi_card("Order ID aggiunti", str(len(added)), tone="success" if added else None)
+            kpi_card("Entry ID aggiunti", str(len(added)), tone="success" if added else None)
         with d3:
-            kpi_card("Order ID rimossi", str(len(removed)), tone="danger" if removed else None)
+            kpi_card("Entry ID rimossi", str(len(removed)), tone="danger" if removed else None)
         with d4:
             delta = amount_b - amount_a
-            kpi_card("Δ Fatturato (€)", f"{delta:+,.2f}", tone="success" if delta >= 0 else "danger")
+            kpi_card("Δ Importo netto", f"{delta:+,.2f}", tone="success" if delta >= 0 else "danger")
 
         with st.expander(f"Righe presenti in B ma non in A ({len(added)})"):
-            st.dataframe(df_b[df_b["order_id"].isin(added)] if added else pd.DataFrame(), width="stretch", hide_index=True)
+            st.dataframe(df_b[df_b["entry_id"].isin(added)] if added else pd.DataFrame(), width="stretch", hide_index=True)
 
     with card(f"📦 Dati fisici allo snapshot B (#{snap_b['snapshot-id']})"):
         st.dataframe(df_b, width="stretch", hide_index=True)

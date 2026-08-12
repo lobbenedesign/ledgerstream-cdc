@@ -120,25 +120,27 @@ class MedallionProcessor:
         if not bronze_files:
             return {"status": "NO_DATA", "rows_processed": 0}
 
-        silver_file = SILVER_DIR / "orders_silver.parquet"
+        silver_file = SILVER_DIR / "ledger_entries_silver.parquet"
 
-        # SQL Transformation for Silver Layer: Deduplicate CDC events using window functions (latest state per order_id)
+        # SQL Transformation for Silver Layer: Deduplicate CDC events using window functions (latest state per entry_id)
         query = f"""
             WITH raw_events AS (
                 SELECT *,
                        ROW_NUMBER() OVER (
                            PARTITION BY COALESCE(
-                               json_extract_string(after_json, '$.order_id'),
-                               json_extract_string(before_json, '$.order_id')
+                               json_extract_string(after_json, '$.entry_id'),
+                               json_extract_string(before_json, '$.entry_id')
                            )
                            ORDER BY ts_ms DESC, "offset" DESC
                        ) as rn
                 FROM read_parquet('{BRONZE_DIR}/*.parquet')
             )
             SELECT
-                json_extract_string(after_json, '$.order_id') as order_id,
-                json_extract_string(after_json, '$.customer_id') as customer_id,
+                json_extract_string(after_json, '$.entry_id') as entry_id,
+                json_extract_string(after_json, '$.account_id') as account_id,
+                json_extract_string(after_json, '$.counterparty_id') as counterparty_id,
                 CAST(json_extract_string(after_json, '$.amount') AS DOUBLE) as amount,
+                json_extract_string(after_json, '$.currency') as currency,
                 json_extract_string(after_json, '$.status') as status,
                 json_extract_string(after_json, '$.updated_at') as updated_at,
                 op as last_operation,
@@ -147,10 +149,10 @@ class MedallionProcessor:
             FROM raw_events
             WHERE rn = 1 AND op != 'D'
         """
-        
+
         self.con.execute(f"COPY ({query}) TO '{silver_file}' (FORMAT PARQUET)")
         row_count = self.con.execute(f"SELECT COUNT(*) FROM read_parquet('{silver_file}')").fetchone()[0]
-        
+
         return {
             "status": "SUCCESS",
             "layer": "SILVER",
@@ -160,21 +162,21 @@ class MedallionProcessor:
 
     def process_gold_layer(self) -> Dict[str, Any]:
         """
-        GOLD LAYER: Reads Silver clean data and builds aggregated business KPIs (Revenue per Customer & Order Status Count).
+        GOLD LAYER: Reads Silver clean data and builds aggregated business KPIs (booked amount and entry count per status).
         """
-        silver_file = SILVER_DIR / "orders_silver.parquet"
+        silver_file = SILVER_DIR / "ledger_entries_silver.parquet"
         if not silver_file.exists():
             return {"status": "NO_SILVER_DATA", "rows_processed": 0}
 
-        gold_summary_file = GOLD_DIR / "kpi_revenue_summary.parquet"
+        gold_summary_file = GOLD_DIR / "kpi_ledger_summary.parquet"
 
         # Aggregation SQL for Gold Layer
         query = f"""
             SELECT
                 status,
-                COUNT(order_id) as total_orders,
-                SUM(amount) as total_revenue,
-                AVG(amount) as avg_order_value,
+                COUNT(entry_id) as total_entries,
+                SUM(amount) as total_amount,
+                AVG(amount) as avg_entry_amount,
                 CURRENT_TIMESTAMP as gold_calculated_at
             FROM read_parquet('{silver_file}')
             GROUP BY status
@@ -196,14 +198,14 @@ class MedallionProcessor:
         Compares row count, total checksum, and primary key parity between the Source DB
         and the Silver Data Lakehouse table to guarantee 100% Extract-Once Zero-Data-Loss!
         """
-        silver_file = SILVER_DIR / "orders_silver.parquet"
+        silver_file = SILVER_DIR / "ledger_entries_silver.parquet"
         if not silver_file.exists():
             return {"status": "NO_SILVER_DATA", "parity_match": False, "db_rows": 0, "silver_rows": 0}
 
         import sqlite3
         conn = sqlite3.connect(db_path)
         cursor = conn.cursor()
-        cursor.execute("SELECT COUNT(*), SUM(amount) FROM orders")
+        cursor.execute("SELECT COUNT(*), SUM(amount) FROM ledger_entries")
         db_rows, db_sum = cursor.fetchone()
         conn.close()
 
@@ -231,10 +233,12 @@ class MedallionProcessor:
         """
         import sqlite3
         conn = sqlite3.connect(db_path)
-        df_db = pd.read_sql_query("SELECT order_id, customer_id, amount, status, updated_at FROM orders", conn)
+        df_db = pd.read_sql_query(
+            "SELECT entry_id, account_id, counterparty_id, amount, currency, status, updated_at FROM ledger_entries", conn
+        )
         conn.close()
 
-        silver_file = SILVER_DIR / "orders_silver.parquet"
+        silver_file = SILVER_DIR / "ledger_entries_silver.parquet"
         df_db["last_operation"] = "RECONCILED"
         df_db["last_event_ts"] = int(time.time() * 1000)
         df_db["silver_processed_at"] = time.strftime("%Y-%m-%d %H:%M:%S")

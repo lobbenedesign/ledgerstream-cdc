@@ -6,7 +6,7 @@ import streamlit as st
 
 from ..context import Ctx
 from ..components import section_header, kpi_card, badge, empty_state, card
-from ..charts import revenue_by_status_chart, status_donut_chart, throughput_area_chart
+from ..charts import amount_by_status_chart, status_donut_chart, throughput_area_chart, latency_percentiles_chart
 from src.ledgerstream_cdc.config import GOLD_DIR
 
 
@@ -19,17 +19,29 @@ def _throughput_bucket_df(raw_topic_log) -> pd.DataFrame:
     return df.groupby("bucket").size().reset_index(name="events")
 
 
-def _avg_ingestion_latency_ms(raw_topic_log) -> float:
-    """Latency = broker publish time - CDC WAL capture time (ts_ms), over the most recent events."""
-    recent = raw_topic_log[-50:]
+def _ingestion_latency_samples_ms(raw_topic_log, window: int = 200) -> list:
+    """Per-event latency = broker publish time - CDC WAL capture time (ts_ms), most recent `window` events."""
+    recent = raw_topic_log[-window:]
     deltas = []
     for r in recent:
         ts_ms = r.get("value", {}).get("ts_ms")
         if ts_ms:
             deltas.append(max(r["timestamp"] - ts_ms, 0))
+    return deltas
+
+
+def _latency_percentiles_ms(deltas: list) -> dict:
+    """p50/p95/p99 instead of a plain average — the SLA language a streaming
+    system is actually judged on, since a mean hides the tail-latency spikes
+    that a single slow batch or a GC pause would otherwise mask."""
     if not deltas:
-        return 0.0
-    return sum(deltas) / len(deltas)
+        return {"p50": 0.0, "p95": 0.0, "p99": 0.0}
+    s = pd.Series(deltas, dtype="float64")
+    return {
+        "p50": float(s.quantile(0.50)),
+        "p95": float(s.quantile(0.95)),
+        "p99": float(s.quantile(0.99)),
+    }
 
 
 def render(ctx: Ctx) -> None:
@@ -64,7 +76,8 @@ def render(ctx: Ctx) -> None:
 
     st.markdown("<div class='tide-section-gap'></div>", unsafe_allow_html=True)
 
-    avg_latency = _avg_ingestion_latency_ms(ctx.broker.raw_topic_log)
+    latency_samples = _ingestion_latency_samples_ms(ctx.broker.raw_topic_log)
+    latency_pct = _latency_percentiles_ms(latency_samples)
     k1, k2, k3, k4, k5 = st.columns(5)
     with k1:
         kpi_card("Eventi Catturati", str(metrics["total_raw_events"]), "Topic ledgerstream.cdc.operational_db")
@@ -76,12 +89,12 @@ def render(ctx: Ctx) -> None:
     with k4:
         kpi_card("Bot Isolati", str(metrics["isolated_bots_count"]), "Circuit breaker (≥5 errori consecutivi)")
     with k5:
-        lat_tone = "danger" if avg_latency > 500 else ("warning" if avg_latency > 150 else "success")
-        kpi_card("Latenza Ingestion (avg)", f"{avg_latency:.0f} ms", "WAL capture → topic publish", lat_tone)
+        lat_tone = "danger" if latency_pct["p95"] > 500 else ("warning" if latency_pct["p95"] > 150 else "success")
+        kpi_card("Latenza Ingestion (p95)", f"{latency_pct['p95']:.0f} ms", f"p50 {latency_pct['p50']:.0f} ms · p99 {latency_pct['p99']:.0f} ms", lat_tone)
 
     st.markdown("<div class='tide-section-gap'></div>", unsafe_allow_html=True)
 
-    c_throughput, c_ops = st.columns([2, 1])
+    c_throughput, c_latency, c_ops = st.columns([2, 1, 1])
     with c_throughput:
         with card("📈 Throughput eventi (per minuto)"):
             tdf = _throughput_bucket_df(ctx.broker.raw_topic_log)
@@ -89,6 +102,16 @@ def render(ctx: Ctx) -> None:
                 st.caption("Nessun evento ancora pubblicato sul topic. Esegui una transazione per popolare il grafico.")
             else:
                 st.altair_chart(throughput_area_chart(tdf, t), width="stretch")
+    with c_latency:
+        with card("⏱️ Latenza (p50/p95/p99)"):
+            if not latency_samples:
+                st.caption("Nessun campione ancora disponibile.")
+            else:
+                lat_df = pd.DataFrame(
+                    {"percentile": ["p50", "p95", "p99"], "latency_ms": [latency_pct["p50"], latency_pct["p95"], latency_pct["p99"]]}
+                )
+                st.altair_chart(latency_percentiles_chart(lat_df, t), width="stretch")
+                st.caption(f"Calcolata sugli ultimi {len(latency_samples)} eventi pubblicati.")
     with c_ops:
         with card("🧭 Stato Engine"):
             st.markdown(f"**Connettore sorgente:** `SQLITE_EMBEDDED (WAL)`")
@@ -109,7 +132,7 @@ def render(ctx: Ctx) -> None:
     with rc2:
         kpi_card("Record Silver Lakehouse", str(recon["silver_rows"]))
     with rc3:
-        kpi_card("Checksum Sorgente (€)", f"{recon.get('db_checksum_total', 0):,.2f}")
+        kpi_card("Checksum Sorgente", f"{recon.get('db_checksum_total', 0):,.2f}")
     with rc4:
         tone = "success" if recon["parity_match"] else "danger"
         kpi_card("Certificato Integrità", "100% PARITY" if recon["parity_match"] else "DISCREPANZA", tone=tone)
@@ -124,17 +147,17 @@ def render(ctx: Ctx) -> None:
     st.markdown("<div class='tide-section-gap'></div>", unsafe_allow_html=True)
 
     # --- Gold layer business KPIs ---
-    section_header("Gold Layer — KPI di Business", "Fatturato e distribuzione ordini aggregati per stato (Centrale Eventi).", "💰")
-    gold_file = GOLD_DIR / "kpi_revenue_summary.parquet"
+    section_header("Gold Layer — KPI di Ledger", "Importi e distribuzione dei movimenti aggregati per stato.", "💰")
+    gold_file = GOLD_DIR / "kpi_ledger_summary.parquet"
     if gold_file.exists():
         gold_df = ctx.duckdb_con.execute(f"SELECT * FROM read_parquet('{gold_file}')").fetchdf()
         gc1, gc2 = st.columns([2, 1])
         with gc1:
-            st.altair_chart(revenue_by_status_chart(gold_df, t), width="stretch")
+            st.altair_chart(amount_by_status_chart(gold_df, t), width="stretch")
         with gc2:
             st.altair_chart(status_donut_chart(gold_df, t), width="stretch")
         st.dataframe(
-            gold_df.style.format({"total_revenue": "€{:,.2f}", "avg_order_value": "€{:,.2f}"}),
+            gold_df.style.format({"total_amount": "{:,.2f}", "avg_entry_amount": "{:,.2f}"}),
             width="stretch", hide_index=True,
         )
     else:

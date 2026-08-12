@@ -20,14 +20,14 @@ class TestRateLimit:
 class TestSanitizePayload:
     def test_flags_sql_injection_attempt(self):
         shield = SecurityShieldEngine()
-        malicious = {"data": {"order_id": "ORD_99'; DROP TABLE orders;--"}}
+        malicious = {"data": {"entry_id": "LDG_99'; DROP TABLE ledger_entries;--"}}
         safe, _, msg = shield.sanitize_payload(malicious)
         assert not safe
         assert "Threat Detected" in msg
 
     def test_clean_payload_passes(self):
         shield = SecurityShieldEngine()
-        clean = {"data": {"order_id": "ORD_101", "amount": 42.0}}
+        clean = {"data": {"entry_id": "LDG_101", "amount": 42.0}}
         safe, payload, _ = shield.sanitize_payload(clean)
         assert safe
         assert payload == clean
@@ -36,15 +36,15 @@ class TestSanitizePayload:
 class TestHmacAndChecksum:
     def test_hmac_round_trip(self):
         shield = SecurityShieldEngine(secret_key="test-secret")
-        payload = '{"order_id": "X"}'
+        payload = '{"entry_id": "X"}'
         signature = __import__("hmac").new(b"test-secret", payload.encode(), __import__("hashlib").sha256).hexdigest()
         assert shield.verify_hmac_signature(payload, signature)
 
     def test_hmac_rejects_tampered_payload(self):
         shield = SecurityShieldEngine(secret_key="test-secret")
         import hmac, hashlib
-        signature = hmac.new(b"test-secret", b'{"order_id": "X"}', hashlib.sha256).hexdigest()
-        assert not shield.verify_hmac_signature('{"order_id": "TAMPERED"}', signature)
+        signature = hmac.new(b"test-secret", b'{"entry_id": "X"}', hashlib.sha256).hexdigest()
+        assert not shield.verify_hmac_signature('{"entry_id": "TAMPERED"}', signature)
 
     def test_checksum_is_deterministic(self):
         shield = SecurityShieldEngine()

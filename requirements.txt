@@ -5,7 +5,16 @@ streamlit>=1.30.0
 altair>=5.0.0
 rich>=13.7.0
 
-# NOT installed by default — only needed if you wire up the real PostgreSQL
-# CDC connector documented in src/tide_engine/real_cdc.py::PostgresCDCConnector
-# (currently a stub, not used by the dashboard):
-#   psycopg2-binary>=2.9.9
+# NOT installed by default — only needed for optional integrations not used
+# by the Streamlit dashboard itself:
+#
+# 1. Real PostgreSQL logical-replication CDC source
+#    (src/ledgerstream_cdc/real_cdc.py::PostgresCDCConnector — the pgoutput
+#    wire-format decoding is real and unit-tested, but connecting to an
+#    actual PostgreSQL server needs this driver):
+#      psycopg2-binary>=2.9.9
+#
+# 2. Real REST ingestion gateway that actually listens on the network
+#    (rest_gateway.py, see README.md section on the REST API):
+#      fastapi>=0.110.0
+#      uvicorn>=0.27.0

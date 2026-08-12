@@ -28,7 +28,7 @@ class IcebergTableManager:
         if not self.catalog_metadata_file.exists():
             initial_meta = {
                 "format-version": 2,
-                "table-uuid": "ledgerstream-orders-iceberg-001",
+                "table-uuid": "ledgerstream-ledger-entries-iceberg-001",
                 "location": str(ICEBERG_DIR),
                 "last-sequence-number": 0,
                 "current-snapshot-id": None,
@@ -36,11 +36,13 @@ class IcebergTableManager:
                 "schema": {
                     "type": "struct",
                     "fields": [
-                        {"id": 1, "name": "order_id", "required": True, "type": "string"},
-                        {"id": 2, "name": "customer_id", "required": True, "type": "string"},
-                        {"id": 3, "name": "amount", "required": True, "type": "double"},
-                        {"id": 4, "name": "status", "required": True, "type": "string"},
-                        {"id": 5, "name": "updated_at", "required": False, "type": "timestamp"}
+                        {"id": 1, "name": "entry_id", "required": True, "type": "string"},
+                        {"id": 2, "name": "account_id", "required": True, "type": "string"},
+                        {"id": 3, "name": "counterparty_id", "required": False, "type": "string"},
+                        {"id": 4, "name": "amount", "required": True, "type": "double"},
+                        {"id": 5, "name": "currency", "required": True, "type": "string"},
+                        {"id": 6, "name": "status", "required": True, "type": "string"},
+                        {"id": 7, "name": "updated_at", "required": False, "type": "timestamp"}
                     ]
                 }
             }
@@ -87,9 +89,9 @@ class IcebergTableManager:
         if snapshot_parquet_file.exists():
             con = duckdb.connect()
             return con.execute(f"SELECT * FROM read_parquet('{snapshot_parquet_file}')").fetchdf()
-        elif SILVER_DIR.joinpath("orders_silver.parquet").exists():
+        elif SILVER_DIR.joinpath("ledger_entries_silver.parquet").exists():
             con = duckdb.connect()
-            return con.execute(f"SELECT * FROM read_parquet('{SILVER_DIR}/orders_silver.parquet')").fetchdf()
+            return con.execute(f"SELECT * FROM read_parquet('{SILVER_DIR}/ledger_entries_silver.parquet')").fetchdf()
         return pd.DataFrame()
 
     def evolve_schema(self, new_field_name: str, new_field_type: str) -> Dict[str, Any]:

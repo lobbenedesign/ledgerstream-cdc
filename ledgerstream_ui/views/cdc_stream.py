@@ -35,7 +35,7 @@ def render(ctx: Ctx) -> None:
     with f2:
         table_filter = st.multiselect("Tabella", options=tables, default=tables)
     with f3:
-        search = st.text_input("Cerca per Order ID / Tx ID", placeholder="es. ORD_82D47A")
+        search = st.text_input("Cerca per Entry ID / Tx ID", placeholder="es. LDG_82D47A")
 
     filtered = []
     for r in reversed(events_log):

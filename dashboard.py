@@ -23,7 +23,7 @@ from ledgerstream_ui.theme import get_tokens, inject_css
 from ledgerstream_ui.components import topbar, sidebar_footer
 from ledgerstream_ui.context import Ctx
 from ledgerstream_ui.brand import APP_NAME, APP_MARK, VERSION
-from ledgerstream_ui.views import overview, cdc_stream, db_studio, medallion, iceberg, dlq, config as config_view, guide
+from ledgerstream_ui.views import overview, cdc_stream, db_studio, medallion, iceberg, dlq, audit, config as config_view, guide
 
 st.set_page_config(
     page_title=APP_NAME,
@@ -103,6 +103,7 @@ with st.sidebar:
         "Medallion": "🏗️ Medallion Layers",
         "Iceberg": "🧊 Iceberg & Time Travel",
         "DLQ": "🚨 Smart DLQ",
+        "Audit": "🛡️ Audit & Compliance",
         "Config": "⚙️ Configuration Studio",
     }
     nav_section = st.radio(
@@ -119,15 +120,15 @@ with st.sidebar:
 
             stext.text("1/5 · Transazioni SQL INSERT...")
             pbar.progress(20)
-            ord1 = f"ORD_DEMO_{uuid.uuid4().hex[:4].upper()}"
-            ord2 = f"ORD_DEMO_{uuid.uuid4().hex[:4].upper()}"
-            ctx.cdc.execute_transaction("INSERT", ord1, customer_id="CLIENTE_BARI_01", amount=350.00, status="PENDING")
-            ctx.cdc.execute_transaction("INSERT", ord2, customer_id="CLIENTE_ROMA_02", amount=1450.00, status="COMPLETED")
+            entry1 = f"LDG_DEMO_{uuid.uuid4().hex[:4].upper()}"
+            entry2 = f"LDG_DEMO_{uuid.uuid4().hex[:4].upper()}"
+            ctx.cdc.execute_transaction("INSERT", entry1, account_id="ACC_BARI_01", counterparty_id="CTP_MILANO_07", amount=350.00, currency="EUR", status="PENDING")
+            ctx.cdc.execute_transaction("INSERT", entry2, account_id="ACC_ROMA_02", counterparty_id="CTP_TORINO_03", amount=1450.00, currency="EUR", status="SETTLED")
             time.sleep(0.5)
 
             stext.text("2/5 · UPDATE SQL...")
             pbar.progress(40)
-            ctx.cdc.execute_transaction("UPDATE", ord1, customer_id="CLIENTE_BARI_01", amount=350.00, status="SHIPPED")
+            ctx.cdc.execute_transaction("UPDATE", entry1, account_id="ACC_BARI_01", counterparty_id="CTP_MILANO_07", amount=350.00, currency="EUR", status="REVERSED")
             time.sleep(0.5)
 
             stext.text("3/5 · Streaming WAL verso il topic...")
@@ -171,18 +172,20 @@ with st.sidebar:
 
     with st.expander("✏️ Transazione SQL manuale"):
         op_type = st.selectbox("Operazione", ["INSERT", "UPDATE", "DELETE"])
-        order_id = st.text_input("Order ID", value=f"ORD_{uuid.uuid4().hex[:4].upper()}")
-        customer_id = st.text_input("Customer ID", value="CLIENTE_BARI_99")
-        amount = st.number_input("Importo (€)", value=420.0, step=20.0)
-        status_val = st.selectbox("Stato", ["PENDING", "PROCESSING", "COMPLETED", "SHIPPED", "CANCELLED"])
+        entry_id = st.text_input("Entry ID", value=f"LDG_{uuid.uuid4().hex[:4].upper()}")
+        account_id = st.text_input("Account ID", value="ACC_BARI_99")
+        counterparty_id = st.text_input("Counterparty ID", value="CTP_NAPOLI_12")
+        amount = st.number_input("Importo", value=420.0, step=20.0)
+        currency = st.selectbox("Valuta", ["EUR", "USD", "GBP", "CHF"])
+        status_val = st.selectbox("Stato", ["PENDING", "PROCESSING", "SETTLED", "REVERSED", "FLAGGED"])
 
         if st.button("⚡ Invia transazione", width="stretch", type="primary"):
-            ctx.cdc.execute_transaction(op_type, order_id, customer_id, amount, status_val)
+            ctx.cdc.execute_transaction(op_type, entry_id, account_id, counterparty_id, amount, currency, status_val)
             events = ctx.cdc.capture_new_cdc_events()
             ctx.broker.publish_events(ctx.topic_raw, events)
             consumed = ctx.broker.consume_events(ctx.topic_raw)
             ctx.run_pipeline_on(consumed)
-            st.success(f"{op_type} {order_id} eseguito.")
+            st.success(f"{op_type} {entry_id} eseguito.")
             st.rerun()
 
     sidebar_footer(t)
@@ -194,13 +197,14 @@ env_badge = f"{'🟢' if not st.session_state.auto_monitor else '🟢 LIVE MONIT
 topbar(t, env_badge)
 
 VIEWS = {
-    "Guida": lambda: guide.render(),
+    "Guida": lambda: guide.render(ctx),
     "Control Tower": lambda: overview.render(ctx),
     "CDC Stream": lambda: cdc_stream.render(ctx),
     "DB Studio": lambda: db_studio.render(ctx),
     "Medallion": lambda: medallion.render(ctx),
     "Iceberg": lambda: iceberg.render(ctx),
     "DLQ": lambda: dlq.render(ctx),
+    "Audit": lambda: audit.render(ctx),
     "Config": lambda: config_view.render(ctx),
 }
 

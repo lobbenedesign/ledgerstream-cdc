@@ -53,18 +53,18 @@ def run_tide_pipeline():
 
     # 2. Simulate Operational Database Transactions (Real WAL Changes)
     console.print("\n[bold yellow]⚡ STEP 1: Executing Operational DB Transactions (Real WAL Events)...[/bold yellow]")
-    order_id_1 = f"ORD_{uuid.uuid4().hex[:6].upper()}"
-    order_id_2 = f"ORD_{uuid.uuid4().hex[:6].upper()}"
-    
+    entry_id_1 = f"LDG_{uuid.uuid4().hex[:6].upper()}"
+    entry_id_2 = f"LDG_{uuid.uuid4().hex[:6].upper()}"
+
     # Insert transactions
-    t1 = cdc.execute_transaction("INSERT", order_id_1, customer_id="CUST_BARI_01", amount=250.50, status="COMPLETED")
-    t2 = cdc.execute_transaction("INSERT", order_id_2, customer_id="CUST_ROMA_02", amount=1200.00, status="PENDING")
+    t1 = cdc.execute_transaction("INSERT", entry_id_1, account_id="ACC_BARI_01", counterparty_id="CTP_MILANO_04", amount=250.50, currency="EUR", status="SETTLED")
+    t2 = cdc.execute_transaction("INSERT", entry_id_2, account_id="ACC_ROMA_02", counterparty_id="CTP_TORINO_09", amount=1200.00, currency="EUR", status="PENDING")
     # Update transaction
-    t3 = cdc.execute_transaction("UPDATE", order_id_2, customer_id="CUST_ROMA_02", amount=1200.00, status="SHIPPED")
-    
-    console.print(f"  ✓ Transaction 1: INSERT {order_id_1} (€250.50)")
-    console.print(f"  ✓ Transaction 2: INSERT {order_id_2} (€1200.00)")
-    console.print(f"  ✓ Transaction 3: UPDATE {order_id_2} -> status='SHIPPED'")
+    t3 = cdc.execute_transaction("UPDATE", entry_id_2, account_id="ACC_ROMA_02", counterparty_id="CTP_TORINO_09", amount=1200.00, currency="EUR", status="REVERSED")
+
+    console.print(f"  ✓ Transaction 1: INSERT {entry_id_1} (€250.50)")
+    console.print(f"  ✓ Transaction 2: INSERT {entry_id_2} (€1200.00)")
+    console.print(f"  ✓ Transaction 3: UPDATE {entry_id_2} -> status='REVERSED'")
 
     # 3. Capture CDC Events from Transaction Log
     console.print("\n[bold yellow]🔍 STEP 2: Capturing WAL CDC Events (Debezium Native)...[/bold yellow]")
@@ -92,13 +92,13 @@ def run_tide_pipeline():
     gold_res = medallion.process_gold_layer()
     console.print(f"  ✓ [gold]Gold Layer[/gold]: Business aggregates computed:")
     
-    table = Table(title="Gold Layer - Business KPIs (Centrale Eventi)")
+    table = Table(title="Gold Layer - Ledger KPIs")
     table.add_column("Status", style="cyan")
-    table.add_column("Total Orders", style="magenta")
-    table.add_column("Total Revenue (€)", style="green")
-    
+    table.add_column("Total Entries", style="magenta")
+    table.add_column("Total Amount (€)", style="green")
+
     for row in gold_res["metrics"]:
-        table.add_row(row["status"], str(row["total_orders"]), f"€{row['total_revenue']:.2f}")
+        table.add_row(row["status"], str(row["total_entries"]), f"€{row['total_amount']:.2f}")
     console.print(table)
 
     # 6. Commit to Apache Iceberg Catalog
